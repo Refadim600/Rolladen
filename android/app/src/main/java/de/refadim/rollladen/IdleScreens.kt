@@ -43,6 +43,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -120,31 +121,51 @@ private val shadowStyle = TextStyle(shadow = Shadow(Color.Black, Offset(2f, 2f),
 
 private fun tempText(t: Double?) = t?.let { "%.1f °C".format(Locale.GERMAN, it) } ?: "– °C"
 
-/** Ruhebildschirm: Diashow und Wetter, per Wischen umschaltbar. Antippen öffnet die Steuerung. */
+private sealed interface IdlePage {
+    data object Slides : IdlePage
+    data object Weather : IdlePage
+    data class Camera(val cam: CameraConfig) : IdlePage
+}
+
+/**
+ * Ruhebildschirm: Diashow, Wetter und Kameras – im Kreis in beide Richtungen wischbar.
+ * Antippen öffnet die Steuerung.
+ */
 @Composable
 fun IdleScreen(vm: AppViewModel) {
-    val pager = rememberPagerState(pageCount = { 2 })
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
-            if (page == 0) SlideshowPage(vm) else WeatherPage(vm)
-        }
-        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp)) {
-            repeat(2) { i ->
-                Box(
-                    Modifier.padding(4.dp).size(9.dp).clip(CircleShape)
-                        .background(if (pager.currentPage == i) Color.White else Color.White.copy(alpha = 0.4f))
-                )
+    val pages: List<IdlePage> = listOf(IdlePage.Slides, IdlePage.Weather) +
+        vm.cameras.filter { it.enabled && it.hasHost }.map { IdlePage.Camera(it) }
+    val n = pages.size
+    // Sehr viele virtuelle Seiten, Start in der Mitte: so geht es links- und rechtsherum „endlos“ weiter
+    val rounds = 10_000
+    key(n) {
+        val pager = rememberPagerState(initialPage = n * (rounds / 2)) { n * rounds }
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
+                when (val p = pages[page.mod(n)]) {
+                    IdlePage.Slides -> SlideshowPage(vm)
+                    IdlePage.Weather -> WeatherPage(vm)
+                    is IdlePage.Camera -> CameraPage(vm, p.cam, active = pager.settledPage == page)
+                }
             }
+            Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp)) {
+                repeat(n) { i ->
+                    Box(
+                        Modifier.padding(4.dp).size(9.dp).clip(CircleShape)
+                            .background(if (pager.currentPage.mod(n) == i) Color.White else Color.White.copy(alpha = 0.4f))
+                    )
+                }
+            }
+            FilledTonalButton(
+                onClick = { vm.wake() },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+            ) {
+                Icon(Icons.Filled.Home, null)
+                Spacer(Modifier.width(8.dp))
+                Text("Steuerung")
+            }
+            if (vm.autoLocked) LockBanner(vm, Modifier.align(Alignment.TopCenter).padding(16.dp))
         }
-        FilledTonalButton(
-            onClick = { vm.wake() },
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-        ) {
-            Icon(Icons.Filled.Home, null)
-            Spacer(Modifier.width(8.dp))
-            Text("Steuerung")
-        }
-        if (vm.autoLocked) LockBanner(vm, Modifier.align(Alignment.TopCenter).padding(16.dp))
     }
 }
 

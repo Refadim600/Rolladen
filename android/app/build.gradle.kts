@@ -14,8 +14,8 @@ android {
         // Android 5.0 und neuer (java.time über Desugaring)
         minSdk = 21
         targetSdk = 35
-        versionCode = 8
-        versionName = "2.1.1"
+        versionCode = 9
+        versionName = "2.2"
     }
 
     // Fester Schlüssel im Repo: Jeder Build hat dieselbe Signatur, Updates lassen sich drüber installieren.
@@ -66,6 +66,10 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     // Wetterkarte (OpenStreetMap + DWD-Radar per WMS)
     implementation("org.osmdroid:osmdroid-android:6.1.20")
+    // Kamera-Livebild per RTSP
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-exoplayer-rtsp:1.4.1")
+    implementation("androidx.media3:media3-ui:1.4.1")
     // WebSocket zu den Taster-Modulen
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.3")

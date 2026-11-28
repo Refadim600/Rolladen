@@ -206,6 +206,41 @@ data class DisplaySettings(
     val baseMap: BaseMap = BaseMap.DARK,
 )
 
+// ---------- Kameras (Reolink CX810, RTSP) ----------
+
+/** Reolink-RTSP-Streams: sub = niedrig, ext = mittel, main = 4K */
+@Serializable
+enum class StreamQuality(val label: String, val path: String) {
+    SUB("Niedrig", "Preview_01_sub"),
+    EXT("Mittel", "Preview_01_ext"),
+    MAIN("Hoch (4K)", "Preview_01_main"),
+}
+
+@Serializable
+data class CameraConfig(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val host: String = "",
+    val user: String = "admin",
+    val password: String = "",
+    val quality: StreamQuality = StreamQuality.EXT,
+    /** Eigener RTSP-Pfad statt des Reolink-Standards, z. B. h264Preview_01_main */
+    val customPath: String = "",
+    /** Im Ruhebildschirm als eigene Seite zeigen */
+    val enabled: Boolean = true,
+) {
+    val hasHost: Boolean get() = host.isNotBlank()
+
+    fun rtspUrl(): String {
+        fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+        val path = customPath.trim().trimStart('/').ifEmpty { quality.path }
+        val auth = if (user.isBlank()) "" else enc(user) + (if (password.isEmpty()) "" else ":" + enc(password)) + "@"
+        val h = host.trim()
+        val hostPort = if (h.contains(":")) h else "$h:554"
+        return "rtsp://$auth$hostPort/$path"
+    }
+}
+
 @Serializable
 data class Snapshot(
     val shutters: List<Shutter>,
@@ -218,6 +253,7 @@ data class Snapshot(
     val sensors: SensorSettings = SensorSettings(),
     val display: DisplaySettings = DisplaySettings(),
     val needsSwitchSync: Boolean = false,
+    val cameras: List<CameraConfig> = emptyList(),
     /** 1 = alte Version (nur Rollläden), 2 = mit Taster, Schaltern, Display */
     val version: Int = 1,
 )

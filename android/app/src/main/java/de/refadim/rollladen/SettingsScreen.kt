@@ -25,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -53,7 +54,7 @@ import java.time.format.DateTimeFormatter
 import kotlin.math.round
 
 @Composable
-fun SettingsScreen(vm: AppViewModel, onOpenDisplay: () -> Unit, onOpenInputs: () -> Unit) {
+fun SettingsScreen(vm: AppViewModel, onOpenDisplay: () -> Unit, onOpenInputs: () -> Unit, onOpenCameras: () -> Unit) {
     val context = LocalContext.current
     val s = vm.settings
     var latText by remember { mutableStateOf(if (s.latitude != 0.0) s.latitude.toString() else "") }
@@ -101,6 +102,11 @@ fun SettingsScreen(vm: AppViewModel, onOpenDisplay: () -> Unit, onOpenInputs: ()
                 Icon(Icons.Filled.TouchApp, null)
                 Spacer(Modifier.width(8.dp))
                 Text("Taster-Module (Shelly Plus i4 DC)", Modifier.weight(1f))
+            }
+            OutlinedButton(onClick = onOpenCameras, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.Videocam, null)
+                Spacer(Modifier.width(8.dp))
+                Text("Kameras (Live-Ansicht)", Modifier.weight(1f))
             }
 
             HorizontalDivider()

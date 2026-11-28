@@ -38,6 +38,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var sensors by mutableStateOf(SensorSettings()); private set
     var display by mutableStateOf(DisplaySettings()); private set
     var needsSwitchSync by mutableStateOf(false); private set
+    var cameras by mutableStateOf(listOf<CameraConfig>()); private set
 
     val status = mutableStateMapOf<String, Result<CoverStatus>>()
     var groupBusy by mutableStateOf(false); private set
@@ -79,6 +80,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             sensors = snap.sensors
             display = snap.display
             needsSwitchSync = snap.needsSwitchSync
+            cameras = snap.cameras
             version = snap.version
         } catch (e: Exception) {
             // Erststart: 12 leere Rollläden anlegen
@@ -89,6 +91,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (inputModules.isEmpty()) inputModules = defaultModules(shutters)
             if (actors.isEmpty()) actors = (1..8).map { SwitchActor(name = "Schalter $it") }
             if (inputModules.isNotEmpty()) needsSync = true
+            save()
+        }
+        if (version < 3) {
+            // Neu in Version 3: zwei Kameras vorbelegen
+            if (cameras.isEmpty()) cameras = (1..2).map { CameraConfig(name = "Kamera $it") }
             save()
         }
         idle = display.screensaverEnabled
@@ -119,7 +126,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runCatching {
             val snap = Snapshot(
                 shutters, rules, settings, needsSync,
-                inputModules, actors, switchRules, sensors, display, needsSwitchSync, version = 2,
+                inputModules, actors, switchRules, sensors, display, needsSwitchSync, cameras, version = 3,
             )
             file.writeText(json.encodeToString(Snapshot.serializer(), snap))
         }
@@ -430,6 +437,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             .sortedBy { it.first }
             .toList()
+    }
+
+    // ---- Kameras ----
+
+    fun addCamera() {
+        cameras = cameras + CameraConfig(name = "Kamera ${cameras.size + 1}")
+        save()
+    }
+
+    fun updateCamera(c: CameraConfig) {
+        cameras = cameras.map { if (it.id == c.id) c else it }
+        save()
+    }
+
+    fun deleteCamera(id: String) {
+        cameras = cameras.filterNot { it.id == id }
+        save()
     }
 
     // ---- Display / Ruhebildschirm ----

@@ -116,6 +116,7 @@ private sealed interface Detail {
     data class EditInput(val id: String) : Detail
     data object Inputs : Detail
     data object Display : Detail
+    data object Cameras : Detail
 }
 
 private data class Tab(val label: String, val icon: ImageVector)
@@ -144,6 +145,7 @@ fun App(vm: AppViewModel) {
         is Detail.EditInput -> InputEditScreen(vm, d.id) { detail = Detail.Inputs }
         Detail.Inputs -> InputsScreen(vm, onEdit = { detail = Detail.EditInput(it) }, onBack = { detail = null })
         Detail.Display -> DisplaySettingsScreen(vm) { detail = null }
+        Detail.Cameras -> CamerasScreen(vm) { detail = null }
         null -> Scaffold(
             bottomBar = {
                 NavigationBar {
@@ -173,7 +175,7 @@ fun App(vm: AppViewModel) {
                     2 -> SwitchesScreen(vm, onEditActor = { detail = Detail.EditActor(it) },
                         onEditRule = { detail = Detail.EditSwitchRule(it) })
                     else -> SettingsScreen(vm, onOpenDisplay = { detail = Detail.Display },
-                        onOpenInputs = { detail = Detail.Inputs })
+                        onOpenInputs = { detail = Detail.Inputs }, onOpenCameras = { detail = Detail.Cameras })
                 }
             }
         }
