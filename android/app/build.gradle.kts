@@ -14,8 +14,8 @@ android {
         // Android 5.0 und neuer (java.time über Desugaring)
         minSdk = 21
         targetSdk = 35
-        versionCode = 10
-        versionName = "2.3"
+        versionCode = 11
+        versionName = "2.3.1"
     }
 
     // Fester Schlüssel im Repo: Jeder Build hat dieselbe Signatur, Updates lassen sich drüber installieren.

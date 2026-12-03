@@ -75,6 +75,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -103,14 +105,16 @@ fun ShuttersScreen(vm: AppViewModel, onEdit: (String) -> Unit) {
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                OutlinedButton(
-                    onClick = { vm.runOnAll("Alle stoppen") { c, id -> c.stop(id) } },
-                    enabled = !vm.groupBusy, modifier = Modifier.weight(1f).height(48.dp),
-                ) { Icon(Icons.Filled.Stop, null); Spacer(Modifier.width(6.dp)); Text("Alle stoppen") }
-                OutlinedButton(
-                    onClick = { vm.runOnAll("Alle schließen") { c, id -> c.close(id) } },
-                    enabled = !vm.groupBusy, modifier = Modifier.weight(1f).height(48.dp),
-                ) { Icon(Icons.Filled.VerticalAlignBottom, null); Spacer(Modifier.width(6.dp)); Text("Alle schließen") }
+                Button3D(
+                    "Alle stoppen", Icons.Filled.Stop, StopRed,
+                    Modifier.weight(1f).height(64.dp), horizontal = true, fontSize = 20.sp, iconSize = 28.dp,
+                    enabled = !vm.groupBusy,
+                ) { vm.runOnAll("Alle stoppen") { c, id -> c.stop(id) } }
+                Button3D(
+                    "Alle schließen", Icons.Filled.VerticalAlignBottom, DownBlue,
+                    Modifier.weight(1f).height(64.dp), horizontal = true, fontSize = 20.sp, iconSize = 28.dp,
+                    enabled = !vm.groupBusy,
+                ) { vm.runOnAll("Alle schließen") { c, id -> c.close(id) } }
             }
 
             vm.banner?.let { text ->
@@ -141,19 +145,12 @@ fun ShuttersScreen(vm: AppViewModel, onEdit: (String) -> Unit) {
 /** Die hervorgehobene Schaltfläche: öffnet sofort alle Rollläden. */
 @Composable
 fun OpenAllButton(busy: Boolean, onClick: () -> Unit) {
-    Button(
+    Button3D(
+        "ALLE ÖFFNEN", Icons.Filled.VerticalAlignTop, OpenGreen,
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp).height(84.dp),
+        horizontal = true, fontSize = 26.sp, iconSize = 34.dp, enabled = !busy, busy = busy, radius = 20.dp,
         onClick = onClick,
-        enabled = !busy,
-        shape = RoundedCornerShape(20.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = OpenGreen, contentColor = Color.White),
-        elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp).height(84.dp),
-    ) {
-        if (busy) CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(30.dp))
-        else Icon(Icons.Filled.VerticalAlignTop, null, Modifier.size(34.dp))
-        Spacer(Modifier.width(16.dp))
-        Text("ALLE ÖFFNEN", fontSize = 26.sp, fontWeight = FontWeight.Black)
-    }
+    )
 }
 
 private val UpGreen = Color(0xFF2E7D32)
@@ -188,16 +185,16 @@ private fun ShutterCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(s.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(s.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
                     Text(
                         subtitle, maxLines = 1,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = if (status?.isFailure == true) MaterialTheme.colorScheme.error
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Icon(Icons.Filled.Settings, "Einstellungen", tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp))
+                    modifier = Modifier.size(24.dp))
             }
             Spacer(Modifier.height(10.dp))
 
@@ -234,15 +231,30 @@ private fun ShutterCard(
 
 /** Taste mit 3D-Effekt: Verlauf hell → dunkel, Lichtkante, Schatten; beim Drücken sinkt sie ein. */
 @Composable
-private fun Button3D(label: String, icon: ImageVector, base: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun Button3D(
+    label: String,
+    icon: ImageVector,
+    base: Color,
+    modifier: Modifier = Modifier,
+    horizontal: Boolean = false,
+    fontSize: TextUnit = 18.sp,
+    iconSize: Dp = 40.dp,
+    enabled: Boolean = true,
+    busy: Boolean = false,
+    radius: Dp = 14.dp,
+    onClick: () -> Unit,
+) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(radius)
     val light = lerp(base, Color.White, 0.30f)
     val dark = lerp(base, Color.Black, 0.35f)
     Box(
         modifier
-            .graphicsLayer { translationY = if (pressed) 3.dp.toPx() else 0f }
+            .graphicsLayer {
+                translationY = if (pressed) 3.dp.toPx() else 0f
+                alpha = if (enabled || busy) 1f else 0.5f
+            }
             .shadow(if (pressed) 1.dp else 8.dp, shape)
             .clip(shape)
             .background(Brush.verticalGradient(if (pressed) listOf(dark, base) else listOf(light, base, dark)))
@@ -254,12 +266,24 @@ private fun Button3D(label: String, icon: ImageVector, base: Color, modifier: Mo
                 ),
                 shape,
             )
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(icon, null, tint = Color.White, modifier = Modifier.size(40.dp))
-            Text(label, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        val iconContent: @Composable () -> Unit = {
+            if (busy) CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(iconSize - 4.dp))
+            else Icon(icon, null, tint = Color.White, modifier = Modifier.size(iconSize))
+        }
+        if (horizontal) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                iconContent()
+                Spacer(Modifier.width(12.dp))
+                Text(label, color = Color.White, fontSize = fontSize, fontWeight = FontWeight.Black)
+            }
+        } else {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                iconContent()
+                Text(label, color = Color.White, fontSize = fontSize, fontWeight = FontWeight.Bold)
+            }
         }
     }
 }
