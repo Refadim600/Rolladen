@@ -2,6 +2,21 @@
 
 package de.refadim.rollladen
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -37,7 +52,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -142,6 +156,16 @@ fun OpenAllButton(busy: Boolean, onClick: () -> Unit) {
     }
 }
 
+private val UpGreen = Color(0xFF2E7D32)
+private val StopRed = Color(0xFFC62828)
+private val DownBlue = Color(0xFF1565C0)
+private val FieldHeight = 112.dp
+
+/**
+ * Ein Rollladen: Beschriftung (Name, Status) über dem Tastenfeld.
+ * Mit IP füllen Auf/Stop/Ab das ganze Tastenfeld; ohne IP führt das Feld zur Konfiguration.
+ * Die Beschriftung öffnet immer die Konfiguration.
+ */
 @Composable
 private fun ShutterCard(
     s: Shutter,
@@ -150,27 +174,92 @@ private fun ShutterCard(
     onCommand: (suspend (ShellyClient, Int) -> Unit) -> Unit,
 ) {
     val subtitle = when {
-        !s.hasHost -> "Keine IP-Adresse – tippen zum Einrichten"
+        !s.hasHost -> "Nicht eingerichtet"
         status == null -> "…"
         status.isFailure -> status.exceptionOrNull()?.message ?: "Fehler"
         else -> status.getOrNull()!!.let { st -> st.position?.let { "${st.stateText} · $it % offen" } ?: st.stateText }
     }
-    ElevatedCard(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(s.name, style = MaterialTheme.typography.titleMedium)
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (status?.isFailure == true) MaterialTheme.colorScheme.error
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp)) {
+            // Beschriftung über dem Tastenfeld
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick)
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(s.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(
+                        subtitle, maxLines = 1,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (status?.isFailure == true) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(Icons.Filled.Settings, "Einstellungen", tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp))
             }
+            Spacer(Modifier.height(10.dp))
+
+            // Tastenfeld
             if (s.hasHost) {
-                FilledTonalIconButton(onClick = { onCommand { c, id -> c.open(id) } }) { Icon(Icons.Filled.KeyboardArrowUp, "Öffnen") }
-                FilledTonalIconButton(onClick = { onCommand { c, id -> c.stop(id) } }) { Icon(Icons.Filled.Stop, "Stopp") }
-                FilledTonalIconButton(onClick = { onCommand { c, id -> c.close(id) } }) { Icon(Icons.Filled.KeyboardArrowDown, "Schließen") }
+                Row(Modifier.fillMaxWidth().height(FieldHeight), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button3D("Auf", Icons.Filled.KeyboardArrowUp, UpGreen, Modifier.weight(1f).fillMaxHeight()) {
+                        onCommand { c, id -> c.open(id) }
+                    }
+                    Button3D("Stop", Icons.Filled.Stop, StopRed, Modifier.weight(1f).fillMaxHeight()) {
+                        onCommand { c, id -> c.stop(id) }
+                    }
+                    Button3D("Ab", Icons.Filled.KeyboardArrowDown, DownBlue, Modifier.weight(1f).fillMaxHeight()) {
+                        onCommand { c, id -> c.close(id) }
+                    }
+                }
+            } else {
+                Box(
+                    Modifier.fillMaxWidth().height(FieldHeight).clip(RoundedCornerShape(14.dp))
+                        .border(2.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+                        .clickable(onClick = onClick),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "Keine IP-Adresse – tippen zum Einrichten",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
             }
+        }
+    }
+}
+
+/** Taste mit 3D-Effekt: Verlauf hell → dunkel, Lichtkante, Schatten; beim Drücken sinkt sie ein. */
+@Composable
+private fun Button3D(label: String, icon: ImageVector, base: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val shape = RoundedCornerShape(14.dp)
+    val light = lerp(base, Color.White, 0.30f)
+    val dark = lerp(base, Color.Black, 0.35f)
+    Box(
+        modifier
+            .graphicsLayer { translationY = if (pressed) 3.dp.toPx() else 0f }
+            .shadow(if (pressed) 1.dp else 8.dp, shape)
+            .clip(shape)
+            .background(Brush.verticalGradient(if (pressed) listOf(dark, base) else listOf(light, base, dark)))
+            .border(
+                1.5.dp,
+                Brush.verticalGradient(
+                    if (pressed) listOf(Color.Black.copy(alpha = 0.35f), Color.White.copy(alpha = 0.25f))
+                    else listOf(Color.White.copy(alpha = 0.65f), Color.Black.copy(alpha = 0.35f))
+                ),
+                shape,
+            )
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(icon, null, tint = Color.White, modifier = Modifier.size(40.dp))
+            Text(label, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
