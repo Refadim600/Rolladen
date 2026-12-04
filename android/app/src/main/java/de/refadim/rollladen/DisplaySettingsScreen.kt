@@ -130,7 +130,7 @@ fun DisplaySettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                         Switch(d.screensaverEnabled, { vm.updateDisplay(d.copy(screensaverEnabled = it)) })
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Bildschirm immer eingeschaltet lassen", Modifier.weight(1f))
+                        Text("Bildschirm tagsüber immer eingeschaltet lassen", Modifier.weight(1f))
                         Switch(d.keepScreenOn, { vm.updateDisplay(d.copy(keepScreenOn = it)) })
                     }
                     Text("Zurück zum Ruhebildschirm nach", style = MaterialTheme.typography.bodyMedium)
@@ -465,6 +465,14 @@ private fun DisplayScheduleBlock(vm: AppViewModel) {
                 else "Jetzt: Tag – das Display bleibt an.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary,
             )
+            AdminRow()
+            if (!d.keepScreenOn) {
+                Text(
+                    "Hinweis: „Bildschirm tagsüber immer eingeschaltet lassen“ ist aus – dann geht das Display auch " +
+                        "tagsüber nach der Android-Zeitsperre aus. Für ein Wanddisplay einschalten; der Zeitplan hat nachts Vorrang.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                )
+            }
             WakePermissions()
             OutlinedButton(onClick = { vm.testWake() }) { Text("Test: Display in 10 s einschalten") }
             Text(
@@ -614,5 +622,35 @@ private fun WakePermissions() {
                     style = MaterialTheme.typography.bodySmall)
             }
         }
+    }
+}
+
+/** Freigabe „Geräteadministrator“ (nur Bildschirm sperren): Display zur Aus-Zeit sofort aus */
+@Composable
+private fun AdminRow() {
+    val context = LocalContext.current
+    var active by remember { mutableStateOf(DisplayAdmin.isActive(context)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            active = DisplayAdmin.isActive(context)
+            kotlinx.coroutines.delay(1_500)
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text((if (active) "✓ " else "✗ ") + "Display zur Aus-Zeit sofort ausschalten", Modifier.weight(1f),
+                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+            if (!active) OutlinedButton(onClick = {
+                runCatching { context.startActivity(DisplayAdmin.requestIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }) { Text("Erlauben") }
+        }
+        Text(
+            if (active) "Zur Aus-Zeit und nach Ablauf der Bewegungs-Nachlaufzeit schaltet die App das Display sofort aus."
+            else "Ohne diese Freigabe geht das Display erst nach der Android-Zeitsperre aus " +
+                "(Einstellungen → Anzeige → Bildschirm-Timeout). Die Freigabe erlaubt der App nur das Sperren des " +
+                "Bildschirms. Zum Deinstallieren der App muss sie vorher unter Sicherheit → Geräteadministratoren " +
+                "wieder entzogen werden.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

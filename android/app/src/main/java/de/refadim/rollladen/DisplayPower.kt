@@ -1,6 +1,9 @@
 package de.refadim.rollladen
 
 import android.app.Activity
+import android.app.admin.DeviceAdminReceiver
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.app.Notification
 import android.app.Service
 import android.os.IBinder
@@ -207,6 +210,10 @@ object ScreenWaker {
 
     fun note(text: String) = addLog(text)
 
+    /** Zeitpunkt der letzten Bedienung (elapsedRealtime), gesetzt von der App */
+    @Volatile
+    var lastUserActivity: Long = 0L
+
     fun isScreenOn(context: Context): Boolean =
         (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
 
@@ -355,7 +362,18 @@ class MotionService : Service() {
     private fun onMotion() {
         lastMotion = java.time.LocalTime.now()
         ScreenWaker.wake(this, holdMs)
+        // Nachts nach Ablauf der Nachlaufzeit wieder ausschalten, sofern niemand das Display bedient
+        val token = ++motionToken
+        handler.postDelayed({
+            if (token != motionToken) return@postDelayed
+            val s = DisplayAlarm.storedSettings(this) ?: return@postDelayed
+            val idleFor = android.os.SystemClock.elapsedRealtime() - ScreenWaker.lastUserActivity
+            if (DisplaySchedule.isOff(s) && idleFor >= holdMs) DisplayAdmin.screenOff(this)
+        }, holdMs + 1_000)
     }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var motionToken = 0
 
     private fun notification(): Notification {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -449,5 +467,35 @@ class MotionListener(private val scope: CoroutineScope, private val onMotion: ()
         j.optString("method") == "NotifyStatus" && st != null && st.has("value") && st.optBoolean("value", false)
     } catch (e: Exception) {
         false
+    }
+}
+
+/** Geräteadministrator nur mit „Bildschirm sperren“: Display zur Aus-Zeit sofort ausschalten */
+class AdminReceiver : DeviceAdminReceiver()
+
+object DisplayAdmin {
+    fun component(context: Context) = ComponentName(context, AdminReceiver::class.java)
+
+    fun isActive(context: Context): Boolean =
+        (context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager).isAdminActive(component(context))
+
+    fun requestIntent(context: Context): Intent =
+        Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+            .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, component(context))
+            .putExtra(
+                DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                "Damit kann die App das Display zur eingestellten Aus-Zeit und nach einer Bewegung sofort ausschalten.",
+            )
+
+    /** Schaltet das Display sofort aus; false, wenn die Freigabe fehlt */
+    fun screenOff(context: Context): Boolean {
+        if (!isActive(context)) return false
+        return try {
+            (context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager).lockNow()
+            ScreenWaker.note("Display ausgeschaltet")
+            true
+        } catch (e: Exception) {
+            false
+        }
     }
 }

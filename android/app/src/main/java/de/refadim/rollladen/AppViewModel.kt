@@ -487,7 +487,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun checkDisplaySchedule() {
         val off = DisplaySchedule.isOff(display)
-        if (off && !displayOff) idle = display.screensaverEnabled || idle
+        if (off && !displayOff) {
+            // Beginn der Nachtzeit: Ruhebildschirm und – mit Freigabe – Display sofort aus
+            idle = display.screensaverEnabled || idle
+            DisplayAdmin.screenOff(getApplication())
+        }
         displayOff = off
     }
 
@@ -513,6 +517,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun touch() {
         lastTouch = SystemClock.elapsedRealtime()
+        ScreenWaker.lastUserActivity = lastTouch
     }
 
     fun wake() {
