@@ -62,7 +62,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Nachtzeit laut Display-Zeitplan: Bildschirm darf ausgehen */
     var displayOff by mutableStateOf(false); private set
-    var lastMotion by mutableStateOf<LocalTime?>(null); private set
+    /** Letzte Bewegung (vom Hintergrunddienst gemeldet) */
+    val lastMotion: LocalTime? get() = MotionService.lastMotion
 
     /** Ruhebildschirm (Diashow/Wetter) wird angezeigt */
     var idle by mutableStateOf(false)
@@ -70,7 +71,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val listener = InputEventListener(viewModelScope) { m, i -> onPress(m, i) }
     private var listenerRestart: Job? = null
-    private val motion = MotionListener(viewModelScope) { onMotion() }
 
     init {
         var version = 0
@@ -112,12 +112,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { while (true) { delay(5_000); checkIdle() } }
         viewModelScope.launch { while (true) { checkDisplaySchedule(); delay(15_000) } }
         DisplayAlarm.schedule(app, display)
-        motion.update(display.motionHost, display.motionSensorId, display.motionEnabled)
+        MotionService.apply(app, display)
     }
 
     override fun onCleared() {
         listener.stop()
-        motion.stop()
     }
 
     private fun defaultModules(sh: List<Shutter>): List<InputModule> = (0 until 6).map { k ->
@@ -479,7 +478,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             motionRestart?.cancel()
             motionRestart = viewModelScope.launch {
                 delay(2_000)
-                motion.update(display.motionHost, display.motionSensorId, display.motionEnabled)
+                MotionService.apply(app, display)
             }
         }
     }
@@ -492,21 +491,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         displayOff = off
     }
 
-    private fun onMotion() {
-        lastMotion = LocalTime.now()
-        touch()
-        val app = getApplication<Application>()
-        if (displayOff || !ScreenWaker.isScreenOn(app)) {
-            ScreenWaker.wake(app, display.motionOnSeconds * 1000L)
-        }
-    }
-
-    /** Test: Bildschirm in 10 s einschalten (vorher Display mit der Ein/Aus-Taste ausschalten) */
+    /**
+     * Test: Bildschirm in 10 s einschalten (vorher Display mit der Ein/Aus-Taste ausschalten).
+     * Läuft über einen Android-Wecker, weil Android die App bei dunklem Display anhalten kann.
+     */
     fun testWake() {
-        viewModelScope.launch {
-            delay(10_000)
-            ScreenWaker.wake(getApplication(), 15_000)
-        }
+        DisplayAlarm.scheduleTest(getApplication(), 10_000)
     }
 
     /** Bewegungssensoren (BTHome, obj_id 0x21) am Gateway-Shelly: ID → Name */

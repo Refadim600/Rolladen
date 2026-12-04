@@ -1,6 +1,16 @@
 package de.refadim.rollladen
 
 import android.app.Activity
+import android.app.Notification
+import android.app.Service
+import android.os.IBinder
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -195,6 +205,8 @@ object ScreenWaker {
 
     fun activityStarted() = addLog("Weck-Seite gestartet")
 
+    fun note(text: String) = addLog(text)
+
     fun isScreenOn(context: Context): Boolean =
         (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
 
@@ -245,6 +257,22 @@ object DisplayAlarm {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
+    const val EXTRA_TEST = "test"
+
+    /** Test-Wecker in delayMs */
+    fun scheduleTest(context: Context, delayMs: Long) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val pi = PendingIntent.getBroadcast(
+            context, 4712, Intent(context, DisplayAlarmReceiver::class.java).putExtra(EXTRA_TEST, true),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val at = System.currentTimeMillis() + delayMs
+        val exact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
+        if (exact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+        else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+        ScreenWaker.note("Test geplant (${if (exact) "exakter" else "ungefährer"} Wecker) – jetzt Display ausschalten")
+    }
+
     fun schedule(context: Context, s: DisplaySettings) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val pi = pending(context)
@@ -268,8 +296,93 @@ object DisplayAlarm {
 
 class DisplayAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.getBooleanExtra(DisplayAlarm.EXTRA_TEST, false)) {
+            ScreenWaker.wake(context, 15_000)
+            return
+        }
         ScreenWaker.wake(context, 30_000)
         DisplayAlarm.storedSettings(context)?.let { DisplayAlarm.schedule(context, it) }
+    }
+}
+
+/**
+ * Vordergrund-Dienst für den Bewegungsmelder: hält die Verbindung zum BLU-Gateway auch bei dunklem
+ * Display aufrecht (sonst hält Android die App an) und schaltet bei Bewegung das Display ein.
+ */
+class MotionService : Service() {
+    companion object {
+        private const val CHANNEL = "motion_service"
+        private const val NOTIFICATION_ID = 78
+
+        /** Letzte gemeldete Bewegung (für die Anzeige in der App) */
+        var lastMotion by mutableStateOf<java.time.LocalTime?>(null)
+            private set
+
+        /** Startet bzw. beendet den Dienst passend zu den Einstellungen */
+        fun apply(context: Context, s: DisplaySettings) {
+            val intent = Intent(context, MotionService::class.java)
+            if (s.motionEnabled && s.motionHost.isNotBlank()) {
+                try {
+                    ContextCompat.startForegroundService(context, intent)
+                } catch (e: Exception) {
+                    // Start aus dem Hintergrund nicht erlaubt – beim nächsten App-Start erneut
+                }
+            } else {
+                context.stopService(intent)
+            }
+        }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var listener: MotionListener? = null
+    private var holdMs = 60_000L
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForeground(NOTIFICATION_ID, notification())
+        val s = DisplayAlarm.storedSettings(this)
+        if (s == null || !s.motionEnabled || s.motionHost.isBlank()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        holdMs = s.motionOnSeconds * 1000L
+        val l = listener ?: MotionListener(scope) { onMotion() }.also { listener = it }
+        l.update(s.motionHost, s.motionSensorId, true)
+        return START_STICKY
+    }
+
+    private fun onMotion() {
+        lastMotion = java.time.LocalTime.now()
+        ScreenWaker.wake(this, holdMs)
+    }
+
+    private fun notification(): Notification {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, "Bewegungsmelder", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "Hält die Verbindung zum Bewegungsmelder"
+                    setShowBadge(false)
+                }
+            )
+        }
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setContentTitle("Bewegungsmelder aktiv")
+            .setContentText("Das Display schaltet sich bei Bewegung ein.")
+            .setOngoing(true)
+            .setContentIntent(open)
+            .build()
+    }
+
+    override fun onDestroy() {
+        listener?.stop()
+        scope.cancel()
+        super.onDestroy()
     }
 }
 
