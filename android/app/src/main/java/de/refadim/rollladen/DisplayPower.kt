@@ -1,11 +1,18 @@
 package de.refadim.rollladen
 
+import android.app.Activity
 import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import android.os.PowerManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -66,35 +73,123 @@ object DisplaySchedule {
     }
 }
 
-/** Schaltet den Bildschirm ein und hält ihn holdMs lang an. */
+/**
+ * Schaltet den Bildschirm ein und hält ihn holdMs lang an.
+ * Hauptweg (wie bei Wecker-Apps): Vollbild-Benachrichtigung, die WakeActivity startet; diese schaltet
+ * den Bildschirm über setTurnScreenOn ein. Zusätzlich der alte WakeLock-Weg für ältere Geräte.
+ */
 object ScreenWaker {
-    private var lock: PowerManager.WakeLock? = null
+    const val CHANNEL = "display_wake"
+    const val NOTIFICATION_ID = 77
+    const val EXTRA_HOLD = "hold"
+
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var holdLock: PowerManager.WakeLock? = null
 
     @Suppress("DEPRECATION")
     fun wake(context: Context, holdMs: Long) {
-        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-        val wl = lock ?: pm.newWakeLock(
+        val app = context.applicationContext
+        if (isScreenOn(app)) {
+            hold(app, holdMs)
+            return
+        }
+        val pm = app.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val wl = wakeLock ?: pm.newWakeLock(
             PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
-            "rollladen:display",
+            "rollladen:wake",
         ).also {
             it.setReferenceCounted(false)
-            lock = it
+            wakeLock = it
         }
         wl.acquire(holdMs)
-        // Zusätzlich die App nach vorne holen und den Bildschirm über die Activity einschalten
-        try {
-            context.startActivity(
-                Intent(context, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                    .putExtra(MainActivity.EXTRA_WAKE, true)
+        postFullScreen(app, holdMs)
+    }
+
+    /** Hält einen bereits eingeschalteten Bildschirm holdMs lang an */
+    @Suppress("DEPRECATION")
+    fun hold(context: Context, holdMs: Long) {
+        val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val wl = holdLock ?: pm.newWakeLock(
+            PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ON_AFTER_RELEASE, "rollladen:hold",
+        ).also {
+            it.setReferenceCounted(false)
+            holdLock = it
+        }
+        wl.acquire(holdMs)
+    }
+
+    private fun postFullScreen(context: Context, holdMs: Long) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, "Display einschalten", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "Schaltet das Display morgens und bei Bewegung ein"
+                    setSound(null, null)
+                    enableVibration(false)
+                }
             )
-        } catch (e: Exception) {
-            // Hintergrundstart nicht erlaubt – der WakeLock reicht dann
+        }
+        val pi = PendingIntent.getActivity(
+            context, NOTIFICATION_ID,
+            Intent(context, WakeActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
+                .putExtra(EXTRA_HOLD, holdMs),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val n = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle("Display")
+            .setContentText("Display wird eingeschaltet")
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setFullScreenIntent(pi, true)
+            .setAutoCancel(true)
+            .setTimeoutAfter(60_000)
+            .build()
+        try {
+            nm.notify(NOTIFICATION_ID, n)
+        } catch (e: SecurityException) {
+            // Benachrichtigungen nicht erlaubt
         }
     }
 
     fun isScreenOn(context: Context): Boolean =
         (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+
+    fun notificationsAllowed(context: Context): Boolean =
+        NotificationManagerCompat.from(context).areNotificationsEnabled()
+
+    fun fullScreenAllowed(context: Context): Boolean =
+        if (Build.VERSION.SDK_INT >= 34)
+            (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).canUseFullScreenIntent()
+        else true
+}
+
+/** Kurz sichtbare, durchsichtige Activity: schaltet den Bildschirm ein und holt die App nach vorne. */
+class WakeActivity : Activity() {
+    @Suppress("DEPRECATION")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
+        }
+        ScreenWaker.hold(this, intent.getLongExtra(ScreenWaker.EXTRA_HOLD, 30_000))
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(ScreenWaker.NOTIFICATION_ID)
+        window.decorView.postDelayed({
+            try {
+                startActivity(
+                    Intent(this, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                )
+            } catch (e: Exception) { }
+            finish()
+        }, 1_000)
+    }
 }
 
 /** Wecker für das morgendliche Einschalten */

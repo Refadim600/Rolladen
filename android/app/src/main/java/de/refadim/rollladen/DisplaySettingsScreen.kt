@@ -465,13 +465,13 @@ private fun DisplayScheduleBlock(vm: AppViewModel) {
                 else "Jetzt: Tag – das Display bleibt an.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary,
             )
+            WakePermissions()
             OutlinedButton(onClick = { vm.testWake() }) { Text("Test: Display in 10 s einschalten") }
             Text(
                 "Nachts gibt die App den Bildschirm frei; er geht dann nach der Bildschirm-Zeitsperre von Android aus " +
                     "(Einstellungen → Anzeige → Bildschirm-Timeout, z. B. 30 Sekunden). Zur An-Zeit weckt ein Wecker " +
                     "das Display. Displaysperre auf „Keine“ oder „Streichen“ stellen. Zum Testen „Test“ drücken, dann " +
-                    "das Display mit der Ein/Aus-Taste ausschalten. Bleibt es dunkel: Einstellungen → Apps → " +
-                    "Spezieller Zugriff → „Bildschirm einschalten“ für Rollläden erlauben.",
+                    "das Display mit der Ein/Aus-Taste ausschalten.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -519,6 +519,7 @@ private fun MotionBlock(vm: AppViewModel) {
                 }, enabled = d.motionHost.isNotBlank()) { Text("Sensoren suchen") }
             }
             found?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            if (!d.nightEnabled) WakePermissions()
             Text("Nach der letzten Bewegung an für", style = MaterialTheme.typography.bodyMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(30 to "30 s", 60 to "1 min", 120 to "2 min", 300 to "5 min").forEach { (sec, label) ->
@@ -538,6 +539,62 @@ private fun MotionBlock(vm: AppViewModel) {
                     "verbaute Shellys eignen sich als Gateway nicht.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+/** Status und Freigabe der Berechtigungen zum Einschalten des Displays (Benachrichtigung + Vollbild) */
+@Composable
+private fun WakePermissions() {
+    val context = LocalContext.current
+    var notif by remember { mutableStateOf(ScreenWaker.notificationsAllowed(context)) }
+    var full by remember { mutableStateOf(ScreenWaker.fullScreenAllowed(context)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            notif = ScreenWaker.notificationsAllowed(context)
+            full = ScreenWaker.fullScreenAllowed(context)
+            kotlinx.coroutines.delay(1_500)
+        }
+    }
+    val askNotif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        notif = ScreenWaker.notificationsAllowed(context)
+    }
+    fun openAppNotificationSettings() {
+        runCatching {
+            context.startActivity(
+                Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Zum Einschalten des Displays nötig:", style = MaterialTheme.typography.bodyMedium)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text((if (notif) "✓ " else "✗ ") + "Benachrichtigungen", Modifier.weight(1f),
+                color = if (notif) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+            if (!notif) OutlinedButton(onClick = {
+                if (android.os.Build.VERSION.SDK_INT >= 33) askNotif.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                else openAppNotificationSettings()
+            }) { Text("Erlauben") }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text((if (full) "✓ " else "✗ ") + "Vollbild-Benachrichtigungen", Modifier.weight(1f),
+                color = if (full) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+            if (!full && android.os.Build.VERSION.SDK_INT >= 34) OutlinedButton(onClick = {
+                runCatching {
+                    context.startActivity(
+                        Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + context.packageName))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            }) { Text("Erlauben") }
+        }
+        if (notif) {
+            TextButton(onClick = { openAppNotificationSettings() }) {
+                Text("Benachrichtigungs-Einstellungen öffnen (Kanal „Display einschalten“ muss an sein)",
+                    style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }
