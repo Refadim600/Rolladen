@@ -474,11 +474,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         save()
         DisplayAlarm.schedule(getApplication(), d)
         checkDisplaySchedule()
-        if (old.motionHost != d.motionHost || old.motionSensorId != d.motionSensorId || old.motionEnabled != d.motionEnabled) {
+        if (old.motionHost != d.motionHost || old.motionSensorId != d.motionSensorId || old.motionEnabled != d.motionEnabled || old.motionOnSeconds != d.motionOnSeconds) {
             motionRestart?.cancel()
             motionRestart = viewModelScope.launch {
                 delay(2_000)
-                MotionService.apply(app, display)
+                MotionService.apply(getApplication(), display)
             }
         }
     }
