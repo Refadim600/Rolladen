@@ -485,14 +485,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private var motionRestart: Job? = null
 
+    private var lastAutoOff = 0L
+
+    /**
+     * Nachtzeit prüfen (alle 15 s). Ist Nachtzeit und das Display an, ohne dass jemand es bedient
+     * oder ein Wecken (Bewegung, Test) es gerade hält, wird es ausgeschaltet – auch wenn der Beginn der
+     * Nachtzeit verpasst wurde oder die Freigabe erst später erteilt wurde.
+     */
     private fun checkDisplaySchedule() {
+        val app = getApplication<Application>()
         val off = DisplaySchedule.isOff(display)
         if (off && !displayOff) {
-            // Beginn der Nachtzeit: Ruhebildschirm und – mit Freigabe – Display sofort aus
             idle = display.screensaverEnabled || idle
-            DisplayAdmin.screenOff(getApplication())
+            ScreenWaker.note("Aus-Zeit erreicht")
         }
         displayOff = off
+        if (!off || !ScreenWaker.isScreenOn(app)) return
+        val now = SystemClock.elapsedRealtime()
+        val untouched = now - lastTouch >= 45_000
+        val notHeld = now >= ScreenWaker.heldUntil
+        if (untouched && notHeld && now - lastAutoOff >= 60_000) {
+            lastAutoOff = now
+            DisplayAdmin.screenOff(app)
+        }
     }
 
     /**

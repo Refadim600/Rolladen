@@ -133,6 +133,7 @@ object ScreenWaker {
         }
         if (wl.isHeld) wl.release()
         wl.acquire(holdMs)
+        heldUntil = maxOf(heldUntil, android.os.SystemClock.elapsedRealtime() + holdMs)
 
         // Weg 2: WakeActivity direkt starten (erlaubt, wenn „Über anderen Apps einblenden“ freigegeben ist)
         if (overlay) {
@@ -155,6 +156,7 @@ object ScreenWaker {
     /** Hält einen bereits eingeschalteten Bildschirm holdMs lang an */
     @Suppress("DEPRECATION")
     fun hold(context: Context, holdMs: Long) {
+        heldUntil = maxOf(heldUntil, android.os.SystemClock.elapsedRealtime() + holdMs)
         val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as PowerManager
         val wl = holdLock ?: pm.newWakeLock(
             PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ON_AFTER_RELEASE, "rollladen:hold",
@@ -168,6 +170,10 @@ object ScreenWaker {
     fun activityStarted() = addLog("Weck-Seite gestartet")
 
     fun note(text: String) = addLog(text)
+
+    /** Bis hierhin (elapsedRealtime) hält ein Wecken das Display bewusst an */
+    @Volatile
+    var heldUntil: Long = 0L
 
     /** Zeitpunkt der letzten Bedienung (elapsedRealtime), gesetzt von der App */
     @Volatile
@@ -439,12 +445,16 @@ object DisplayAdmin {
 
     /** Schaltet das Display sofort aus; false, wenn die Freigabe fehlt */
     fun screenOff(context: Context): Boolean {
-        if (!isActive(context)) return false
+        if (!isActive(context)) {
+            ScreenWaker.note("Ausschalten nicht möglich: Geräteadministrator nicht freigegeben")
+            return false
+        }
         return try {
             (context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager).lockNow()
             ScreenWaker.note("Display ausgeschaltet")
             true
         } catch (e: Exception) {
+            ScreenWaker.note("Ausschalten fehlgeschlagen: ${e.javaClass.simpleName} ${e.message ?: ""}")
             false
         }
     }
