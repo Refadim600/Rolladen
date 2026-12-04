@@ -29,7 +29,6 @@ import android.provider.Settings
 import androidx.compose.runtime.mutableStateListOf
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import android.os.PowerManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -92,12 +91,10 @@ object DisplaySchedule {
 
 /**
  * Schaltet den Bildschirm ein und hält ihn holdMs lang an.
- * Hauptweg (wie bei Wecker-Apps): Vollbild-Benachrichtigung, die WakeActivity startet; diese schaltet
- * den Bildschirm über setTurnScreenOn ein. Zusätzlich der alte WakeLock-Weg für ältere Geräte.
+ * Hauptweg: WakeActivity direkt starten (braucht „Über anderen Apps einblenden“), sie schaltet den
+ * Bildschirm über setTurnScreenOn ein. Zusätzlich der WakeLock-Weg.
  */
 object ScreenWaker {
-    const val CHANNEL = "display_wake"
-    const val NOTIFICATION_ID = 77
     const val EXTRA_HOLD = "hold"
 
     private var wakeLock: PowerManager.WakeLock? = null
@@ -123,7 +120,7 @@ object ScreenWaker {
             return
         }
         val overlay = overlayAllowed(app)
-        addLog("Wecken: Overlay ${if (overlay) "ja" else "nein"}, Vollbild ${if (fullScreenAllowed(app)) "ja" else "nein"}")
+        addLog("Wecken: Overlay ${if (overlay) "ja" else "nein"}")
 
         // Weg 1: alter WakeLock (wirkt nur, wenn er neu erworben wird)
         val pm = app.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -150,9 +147,6 @@ object ScreenWaker {
             }
         }
 
-        // Weg 3: Vollbild-Benachrichtigung (wie Wecker-Apps)
-        postFullScreen(app, holdMs)
-
         main.postDelayed({
             addLog(if (isScreenOn(app)) "→ Display ist an ✓" else "→ Display blieb aus ✗")
         }, 3_000)
@@ -171,41 +165,6 @@ object ScreenWaker {
         wl.acquire(holdMs)
     }
 
-    private fun postFullScreen(context: Context, holdMs: Long) {
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= 26) {
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Display einschalten", NotificationManager.IMPORTANCE_HIGH).apply {
-                    description = "Schaltet das Display morgens und bei Bewegung ein"
-                    setSound(null, null)
-                    enableVibration(false)
-                }
-            )
-        }
-        val pi = PendingIntent.getActivity(
-            context, NOTIFICATION_ID,
-            Intent(context, WakeActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
-                .putExtra(EXTRA_HOLD, holdMs),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val n = NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("Display")
-            .setContentText("Display wird eingeschaltet")
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setFullScreenIntent(pi, true)
-            .setAutoCancel(true)
-            .setTimeoutAfter(60_000)
-            .build()
-        try {
-            nm.notify(NOTIFICATION_ID, n)
-        } catch (e: SecurityException) {
-            // Benachrichtigungen nicht erlaubt
-        }
-    }
-
     fun activityStarted() = addLog("Weck-Seite gestartet")
 
     fun note(text: String) = addLog(text)
@@ -219,14 +178,6 @@ object ScreenWaker {
 
     fun overlayAllowed(context: Context): Boolean =
         Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(context)
-
-    fun notificationsAllowed(context: Context): Boolean =
-        NotificationManagerCompat.from(context).areNotificationsEnabled()
-
-    fun fullScreenAllowed(context: Context): Boolean =
-        if (Build.VERSION.SDK_INT >= 34)
-            (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).canUseFullScreenIntent()
-        else true
 }
 
 /** Kurz sichtbare, durchsichtige Activity: schaltet den Bildschirm ein und holt die App nach vorne. */
@@ -244,7 +195,6 @@ class WakeActivity : Activity() {
         }
         ScreenWaker.hold(this, intent.getLongExtra(ScreenWaker.EXTRA_HOLD, 30_000))
         ScreenWaker.activityStarted()
-        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(ScreenWaker.NOTIFICATION_ID)
         window.decorView.postDelayed({
             try {
                 startActivity(

@@ -551,57 +551,20 @@ private fun MotionBlock(vm: AppViewModel) {
     }
 }
 
-/** Status und Freigabe der Berechtigungen zum Einschalten des Displays (Benachrichtigung + Vollbild) */
+/** Freigabe zum Einschalten des Displays („Über anderen Apps einblenden“) und Protokoll */
 @Composable
 private fun WakePermissions() {
     val context = LocalContext.current
-    var notif by remember { mutableStateOf(ScreenWaker.notificationsAllowed(context)) }
-    var full by remember { mutableStateOf(ScreenWaker.fullScreenAllowed(context)) }
     var overlay by remember { mutableStateOf(ScreenWaker.overlayAllowed(context)) }
     LaunchedEffect(Unit) {
         while (true) {
-            notif = ScreenWaker.notificationsAllowed(context)
-            full = ScreenWaker.fullScreenAllowed(context)
             overlay = ScreenWaker.overlayAllowed(context)
             kotlinx.coroutines.delay(1_500)
         }
     }
-    val askNotif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        notif = ScreenWaker.notificationsAllowed(context)
-    }
-    fun openAppNotificationSettings() {
-        runCatching {
-            context.startActivity(
-                Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        }
-    }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Zum Einschalten des Displays nötig:", style = MaterialTheme.typography.bodyMedium)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text((if (notif) "✓ " else "✗ ") + "Benachrichtigungen", Modifier.weight(1f),
-                color = if (notif) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-            if (!notif) OutlinedButton(onClick = {
-                if (android.os.Build.VERSION.SDK_INT >= 33) askNotif.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                else openAppNotificationSettings()
-            }) { Text("Erlauben") }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text((if (full) "✓ " else "✗ ") + "Vollbild-Benachrichtigungen", Modifier.weight(1f),
-                color = if (full) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-            if (!full && android.os.Build.VERSION.SDK_INT >= 34) OutlinedButton(onClick = {
-                runCatching {
-                    context.startActivity(
-                        Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + context.packageName))
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                }
-            }) { Text("Erlauben") }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text((if (overlay) "✓ " else "✗ ") + "Über anderen Apps einblenden", Modifier.weight(1f),
+            Text((if (overlay) "✓ " else "✗ ") + "Display einschalten (Über anderen Apps einblenden)", Modifier.weight(1f),
                 color = if (overlay) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
             if (!overlay && android.os.Build.VERSION.SDK_INT >= 23) OutlinedButton(onClick = {
                 runCatching {
@@ -615,12 +578,6 @@ private fun WakePermissions() {
         if (ScreenWaker.log.isNotEmpty()) {
             Text("Protokoll der Weckversuche:", style = MaterialTheme.typography.bodyMedium)
             ScreenWaker.log.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-        }
-        if (notif) {
-            TextButton(onClick = { openAppNotificationSettings() }) {
-                Text("Benachrichtigungs-Einstellungen öffnen (Kanal „Display einschalten“ muss an sein)",
-                    style = MaterialTheme.typography.bodySmall)
-            }
         }
     }
 }
