@@ -549,10 +549,12 @@ private fun WakePermissions() {
     val context = LocalContext.current
     var notif by remember { mutableStateOf(ScreenWaker.notificationsAllowed(context)) }
     var full by remember { mutableStateOf(ScreenWaker.fullScreenAllowed(context)) }
+    var overlay by remember { mutableStateOf(ScreenWaker.overlayAllowed(context)) }
     LaunchedEffect(Unit) {
         while (true) {
             notif = ScreenWaker.notificationsAllowed(context)
             full = ScreenWaker.fullScreenAllowed(context)
+            overlay = ScreenWaker.overlayAllowed(context)
             kotlinx.coroutines.delay(1_500)
         }
     }
@@ -589,6 +591,22 @@ private fun WakePermissions() {
                     )
                 }
             }) { Text("Erlauben") }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text((if (overlay) "✓ " else "✗ ") + "Über anderen Apps einblenden", Modifier.weight(1f),
+                color = if (overlay) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+            if (!overlay && android.os.Build.VERSION.SDK_INT >= 23) OutlinedButton(onClick = {
+                runCatching {
+                    context.startActivity(
+                        Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + context.packageName))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            }) { Text("Erlauben") }
+        }
+        if (ScreenWaker.log.isNotEmpty()) {
+            Text("Protokoll der Weckversuche:", style = MaterialTheme.typography.bodyMedium)
+            ScreenWaker.log.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
         if (notif) {
             TextButton(onClick = { openAppNotificationSettings() }) {

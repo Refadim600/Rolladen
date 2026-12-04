@@ -10,6 +10,10 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import androidx.compose.runtime.mutableStateListOf
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -86,6 +90,18 @@ object ScreenWaker {
     private var wakeLock: PowerManager.WakeLock? = null
     private var holdLock: PowerManager.WakeLock? = null
 
+    /** Protokoll der letzten Weckversuche (neueste zuerst), wird in den Einstellungen angezeigt */
+    val log = mutableStateListOf<String>()
+    private val timeFmt = java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")
+    private val main = Handler(Looper.getMainLooper())
+
+    private fun addLog(text: String) {
+        main.post {
+            log.add(0, java.time.LocalTime.now().format(timeFmt) + "  " + text)
+            while (log.size > 12) log.removeAt(log.size - 1)
+        }
+    }
+
     @Suppress("DEPRECATION")
     fun wake(context: Context, holdMs: Long) {
         val app = context.applicationContext
@@ -93,6 +109,10 @@ object ScreenWaker {
             hold(app, holdMs)
             return
         }
+        val overlay = overlayAllowed(app)
+        addLog("Wecken: Overlay ${if (overlay) "ja" else "nein"}, Vollbild ${if (fullScreenAllowed(app)) "ja" else "nein"}")
+
+        // Weg 1: alter WakeLock (wirkt nur, wenn er neu erworben wird)
         val pm = app.getSystemService(Context.POWER_SERVICE) as PowerManager
         val wl = wakeLock ?: pm.newWakeLock(
             PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
@@ -101,8 +121,28 @@ object ScreenWaker {
             it.setReferenceCounted(false)
             wakeLock = it
         }
+        if (wl.isHeld) wl.release()
         wl.acquire(holdMs)
+
+        // Weg 2: WakeActivity direkt starten (erlaubt, wenn „Über anderen Apps einblenden“ freigegeben ist)
+        if (overlay) {
+            try {
+                app.startActivity(
+                    Intent(app, WakeActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
+                        .putExtra(EXTRA_HOLD, holdMs)
+                )
+            } catch (e: Exception) {
+                addLog("Direktstart fehlgeschlagen: ${e.javaClass.simpleName}")
+            }
+        }
+
+        // Weg 3: Vollbild-Benachrichtigung (wie Wecker-Apps)
         postFullScreen(app, holdMs)
+
+        main.postDelayed({
+            addLog(if (isScreenOn(app)) "→ Display ist an ✓" else "→ Display blieb aus ✗")
+        }, 3_000)
     }
 
     /** Hält einen bereits eingeschalteten Bildschirm holdMs lang an */
@@ -153,8 +193,13 @@ object ScreenWaker {
         }
     }
 
+    fun activityStarted() = addLog("Weck-Seite gestartet")
+
     fun isScreenOn(context: Context): Boolean =
         (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+
+    fun overlayAllowed(context: Context): Boolean =
+        Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(context)
 
     fun notificationsAllowed(context: Context): Boolean =
         NotificationManagerCompat.from(context).areNotificationsEnabled()
@@ -179,6 +224,7 @@ class WakeActivity : Activity() {
             )
         }
         ScreenWaker.hold(this, intent.getLongExtra(ScreenWaker.EXTRA_HOLD, 30_000))
+        ScreenWaker.activityStarted()
         (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(ScreenWaker.NOTIFICATION_ID)
         window.decorView.postDelayed({
             try {
