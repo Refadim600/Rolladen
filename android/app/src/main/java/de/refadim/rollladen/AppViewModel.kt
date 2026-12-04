@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.time.LocalTime
+import org.json.JSONObject
 
 /** Ein in der App angezeigter Tastendruck */
 data class InputPress(val module: String, val input: Int, val target: String, val time: LocalTime)
@@ -59,12 +60,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var unlocking by mutableStateOf(false); private set
     var presses by mutableStateOf(listOf<InputPress>()); private set
 
+    /** Nachtzeit laut Display-Zeitplan: Bildschirm darf ausgehen */
+    var displayOff by mutableStateOf(false); private set
+    var lastMotion by mutableStateOf<LocalTime?>(null); private set
+
     /** Ruhebildschirm (Diashow/Wetter) wird angezeigt */
     var idle by mutableStateOf(false)
     private var lastTouch = SystemClock.elapsedRealtime()
 
     private val listener = InputEventListener(viewModelScope) { m, i -> onPress(m, i) }
     private var listenerRestart: Job? = null
+    private val motion = MotionListener(viewModelScope) { onMotion() }
 
     init {
         var version = 0
@@ -104,10 +110,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { while (true) { refreshTemps(); delay(60_000) } }
         viewModelScope.launch { while (true) { refreshLock(); delay(15_000) } }
         viewModelScope.launch { while (true) { delay(5_000); checkIdle() } }
+        viewModelScope.launch { while (true) { checkDisplaySchedule(); delay(15_000) } }
+        DisplayAlarm.schedule(app, display)
+        motion.update(display.motionHost, display.motionSensorId, display.motionEnabled)
     }
 
     override fun onCleared() {
         listener.stop()
+        motion.stop()
     }
 
     private fun defaultModules(sh: List<Shutter>): List<InputModule> = (0 until 6).map { k ->
@@ -459,9 +469,56 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Display / Ruhebildschirm ----
 
     fun updateDisplay(d: DisplaySettings) {
+        val old = display
         display = d
         if (!d.screensaverEnabled) idle = false
         save()
+        DisplayAlarm.schedule(getApplication(), d)
+        checkDisplaySchedule()
+        if (old.motionHost != d.motionHost || old.motionSensorId != d.motionSensorId || old.motionEnabled != d.motionEnabled) {
+            motionRestart?.cancel()
+            motionRestart = viewModelScope.launch {
+                delay(2_000)
+                motion.update(display.motionHost, display.motionSensorId, display.motionEnabled)
+            }
+        }
+    }
+
+    private var motionRestart: Job? = null
+
+    private fun checkDisplaySchedule() {
+        val off = DisplaySchedule.isOff(display)
+        if (off && !displayOff) idle = display.screensaverEnabled || idle
+        displayOff = off
+    }
+
+    private fun onMotion() {
+        lastMotion = LocalTime.now()
+        touch()
+        val app = getApplication<Application>()
+        if (displayOff || !ScreenWaker.isScreenOn(app)) {
+            ScreenWaker.wake(app, display.motionOnSeconds * 1000L)
+        }
+    }
+
+    /** Test: Bildschirm in 10 s einschalten (vorher Display mit der Ein/Aus-Taste ausschalten) */
+    fun testWake() {
+        viewModelScope.launch {
+            delay(10_000)
+            ScreenWaker.wake(getApplication(), 15_000)
+        }
+    }
+
+    /** Bewegungssensoren (BTHome, obj_id 0x21) am Gateway-Shelly: ID → Name */
+    suspend fun discoverMotionSensors(): List<Pair<Int, String>> {
+        val cfg = ShellyClient(display.motionHost.trim(), "").call("Shelly.GetConfig") as? JSONObject ?: JSONObject()
+        val all = cfg.keys().asSequence().filter { it.startsWith("bthomesensor:") }.mapNotNull { key ->
+            val o = cfg.optJSONObject(key) ?: return@mapNotNull null
+            val id = key.substringAfter(':').toIntOrNull() ?: return@mapNotNull null
+            Triple(id, o.optString("name").takeIf { n -> n.isNotBlank() && n != "null" } ?: "ohne Namen", o.optInt("obj_id", -1))
+        }.toList()
+        val motionOnly = all.filter { it.third == 0x21 }
+        return (motionOnly.ifEmpty { all }).sortedBy { it.first }.map { it.first to it.second }
     }
 
     fun touch() {

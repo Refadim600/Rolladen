@@ -3,6 +3,8 @@
 package de.refadim.rollladen
 
 import android.app.Activity
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -51,10 +53,30 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_WAKE = "wake"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Über einer einfachen Displaysperre (Streichen) anzeigen
+        if (Build.VERSION.SDK_INT >= 27) setShowWhenLocked(true)
+        handleWake(intent)
         enableEdgeToEdge()
         setContent { Root() }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleWake(intent)
+    }
+
+    /** Vom Wecker oder Bewegungsmelder: Bildschirm einschalten */
+    private fun handleWake(i: Intent?) {
+        if (i?.getBooleanExtra(EXTRA_WAKE, false) == true && Build.VERSION.SDK_INT >= 27) {
+            setTurnScreenOn(true)
+            window.decorView.postDelayed({ setTurnScreenOn(false) }, 5_000)
+        }
     }
 }
 
@@ -70,7 +92,8 @@ fun Root(vm: AppViewModel = viewModel()) {
 @Composable
 private fun RootContent(vm: AppViewModel, dark: Boolean) {
     val view = LocalView.current
-    val keepOn = vm.display.keepScreenOn
+    // Nachts (Display-Zeitplan) darf der Bildschirm nach der Android-Zeitsperre ausgehen
+    val keepOn = vm.display.keepScreenOn && !vm.displayOff
     DisposableEffect(keepOn) {
         view.keepScreenOn = keepOn
         onDispose { }

@@ -204,6 +204,19 @@ data class DisplaySettings(
     val showClouds: Boolean = false,
     val cloudLayer: String = "msg_fes:ir108",
     val baseMap: BaseMap = BaseMap.DARK,
+    // Display-Zeitplan (Minuten seit Mitternacht)
+    val nightEnabled: Boolean = false,
+    val offWeekday: Int = 23 * 60,
+    val onWeekday: Int = 6 * 60,
+    val weekendSeparate: Boolean = false,
+    val offWeekend: Int = 23 * 60 + 30,
+    val onWeekend: Int = 8 * 60,
+    // Bewegungsmelder (Shelly BLU Motion über einen Shelly als BLU-Gateway)
+    val motionEnabled: Boolean = false,
+    val motionHost: String = "",
+    val motionSensorId: Int = 200,
+    /** So lange bleibt das Display nach der letzten Bewegung an */
+    val motionOnSeconds: Int = 60,
 )
 
 // ---------- Kameras (Reolink CX810, RTSP) ----------

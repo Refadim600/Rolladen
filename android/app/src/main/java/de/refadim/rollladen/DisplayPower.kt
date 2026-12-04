@@ -1,0 +1,199 @@
+package de.refadim.rollladen
+
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.PowerManager
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONObject
+import java.io.File
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.util.concurrent.TimeUnit
+
+/** Nachtabschaltung: Zeiten in Minuten seit Mitternacht, getrennt nach Mo–Fr und Sa/So. */
+object DisplaySchedule {
+    private fun weekend(d: LocalDate) = d.dayOfWeek.value >= 6
+
+    private fun offMin(s: DisplaySettings, d: LocalDate) =
+        if (s.weekendSeparate && weekend(d)) s.offWeekend else s.offWeekday
+
+    private fun onMin(s: DisplaySettings, d: LocalDate) =
+        if (s.weekendSeparate && weekend(d)) s.onWeekend else s.onWeekday
+
+    private fun at(d: LocalDate, minutes: Int): LocalDateTime = d.atStartOfDay().plusMinutes(minutes.toLong())
+
+    /** Aus-Zeitraum der Nacht, die am Tag d beginnt */
+    private fun night(s: DisplaySettings, d: LocalDate): Pair<LocalDateTime, LocalDateTime> {
+        val off = at(d, offMin(s, d))
+        var on = at(d, onMin(s, d))
+        if (!on.isAfter(off)) on = at(d.plusDays(1), onMin(s, d.plusDays(1)))
+        return off to on
+    }
+
+    fun isOff(s: DisplaySettings, now: LocalDateTime = LocalDateTime.now()): Boolean {
+        if (!s.nightEnabled) return false
+        val today = now.toLocalDate()
+        return listOf(today.minusDays(1), today).any { d ->
+            val (off, on) = night(s, d)
+            !now.isBefore(off) && now.isBefore(on)
+        }
+    }
+
+    /** Nächster Einschaltzeitpunkt (für den Wecker) */
+    fun nextOn(s: DisplaySettings, now: LocalDateTime = LocalDateTime.now()): LocalDateTime? {
+        if (!s.nightEnabled) return null
+        val today = now.toLocalDate()
+        return (-1..8).map { night(s, today.plusDays(it.toLong())).second }
+            .filter { it.isAfter(now) }
+            .minOrNull()
+    }
+}
+
+/** Schaltet den Bildschirm ein und hält ihn holdMs lang an. */
+object ScreenWaker {
+    private var lock: PowerManager.WakeLock? = null
+
+    @Suppress("DEPRECATION")
+    fun wake(context: Context, holdMs: Long) {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val wl = lock ?: pm.newWakeLock(
+            PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
+            "rollladen:display",
+        ).also {
+            it.setReferenceCounted(false)
+            lock = it
+        }
+        wl.acquire(holdMs)
+        // Zusätzlich die App nach vorne holen und den Bildschirm über die Activity einschalten
+        try {
+            context.startActivity(
+                Intent(context, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                    .putExtra(MainActivity.EXTRA_WAKE, true)
+            )
+        } catch (e: Exception) {
+            // Hintergrundstart nicht erlaubt – der WakeLock reicht dann
+        }
+    }
+
+    fun isScreenOn(context: Context): Boolean =
+        (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+}
+
+/** Wecker für das morgendliche Einschalten */
+object DisplayAlarm {
+    private fun pending(context: Context) = PendingIntent.getBroadcast(
+        context, 4711, Intent(context, DisplayAlarmReceiver::class.java),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    fun schedule(context: Context, s: DisplaySettings) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val pi = pending(context)
+        val next = DisplaySchedule.nextOn(s)
+        if (next == null) {
+            am.cancel(pi)
+            return
+        }
+        val millis = next.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val exact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
+        if (exact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, pi)
+        else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, pi)
+    }
+
+    /** Liest die Display-Einstellungen direkt aus der gespeicherten Datei (für den Wecker ohne laufende App) */
+    fun storedSettings(context: Context): DisplaySettings? = runCatching {
+        Json { ignoreUnknownKeys = true }
+            .decodeFromString(Snapshot.serializer(), File(context.filesDir, "rollladen.json").readText()).display
+    }.getOrNull()
+}
+
+class DisplayAlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        ScreenWaker.wake(context, 30_000)
+        DisplayAlarm.storedSettings(context)?.let { DisplayAlarm.schedule(context, it) }
+    }
+}
+
+/**
+ * Hört per WebSocket auf den Shelly, an dem der BLU Motion als BTHome-Gerät angelernt ist,
+ * und meldet Bewegung (bthomesensor:<id> = true).
+ */
+class MotionListener(private val scope: CoroutineScope, private val onMotion: () -> Unit) {
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .pingInterval(30, TimeUnit.SECONDS)
+        .build()
+    private var job: Job? = null
+    private val src = "rl-motion-" + (1000..9999).random()
+
+    fun update(host: String, sensorId: Int, enabled: Boolean) {
+        job?.cancel()
+        job = null
+        if (!enabled || host.isBlank()) return
+        job = scope.launch { loop(host.trim(), "bthomesensor:$sensorId") }
+    }
+
+    fun stop() {
+        job?.cancel()
+        job = null
+    }
+
+    private suspend fun loop(host: String, key: String) {
+        while (currentCoroutineContext().isActive) {
+            val closed = CompletableDeferred<Unit>()
+            val ws = http.newWebSocket(
+                Request.Builder().url("ws://$host/rpc").build(),
+                object : WebSocketListener() {
+                    override fun onOpen(webSocket: WebSocket, response: Response) {
+                        webSocket.send(JSONObject().put("id", 1).put("src", src).put("method", "Shelly.GetDeviceInfo").toString())
+                    }
+
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        if (isMotion(text, key)) scope.launch { onMotion() }
+                    }
+
+                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                        closed.complete(Unit)
+                    }
+
+                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                        closed.complete(Unit)
+                    }
+                },
+            )
+            try {
+                closed.await()
+            } finally {
+                ws.cancel()
+            }
+            delay(10_000)
+        }
+    }
+
+    private fun isMotion(text: String, key: String): Boolean = try {
+        val j = JSONObject(text)
+        val params = j.optJSONObject("params")
+        val st = params?.optJSONObject(key)
+        j.optString("method") == "NotifyStatus" && st != null && st.has("value") && st.optBoolean("value", false)
+    } catch (e: Exception) {
+        false
+    }
+}
