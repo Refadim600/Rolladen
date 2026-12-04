@@ -13,9 +13,11 @@ android {
         applicationId = "de.refadim.rollladen"
         // Android 5.0 und neuer (java.time über Desugaring)
         minSdk = 21
-        targetSdk = 35
-        versionCode = 12
-        versionName = "2.4"
+        // 33 statt 35: Ab Ziel-API 34 darf eine App den Bildschirm nur noch mit Sonderfreigabe
+        // einschalten (Display-Zeitplan, Bewegungsmelder). Mit 33 funktioniert das Wecken direkt.
+        targetSdk = 33
+        versionCode = 13
+        versionName = "2.4.1"
     }
 
     // Fester Schlüssel im Repo: Jeder Build hat dieselbe Signatur, Updates lassen sich drüber installieren.
