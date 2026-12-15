@@ -440,6 +440,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return BluSensors.discover(gw)
     }
 
+    // ---- Kameras ----
+
+    fun addCamera() {
+        cameras = cameras + CameraConfig(name = "Kamera ${cameras.size + 1}")
+        save()
+    }
+
+    fun updateCamera(c: CameraConfig) {
+        cameras = cameras.map { if (it.id == c.id) c else it }
+        save()
+    }
+
+    fun deleteCamera(id: String) {
+        cameras = cameras.filterNot { it.id == id }
+        save()
+    }
+
     // ---- Display / Ruhebildschirm ----
 
     fun updateDisplay(d: DisplaySettings) {
