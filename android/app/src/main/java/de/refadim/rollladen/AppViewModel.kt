@@ -51,9 +51,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var switchSyncing by mutableStateOf(false); private set
     var switchSyncResults by mutableStateOf<List<SyncResult>?>(null)
 
-    var indoorTemp by mutableStateOf<Double?>(null); private set
-    var outdoorTemp by mutableStateOf<Double?>(null); private set
-    var tempError by mutableStateOf<String?>(null); private set
+    var indoor by mutableStateOf(SensorReading()); private set
+    var outdoor by mutableStateOf(SensorReading()); private set
 
     /** Taster-Sperre: mindestens ein 2PM meldet rl_lock = true */
     var autoLocked by mutableStateOf(false); private set
@@ -107,7 +106,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         idle = display.screensaverEnabled
         listener.update(inputModules)
 
-        viewModelScope.launch { while (true) { refreshTemps(); delay(60_000) } }
+        viewModelScope.launch { while (true) { refreshTemps(); delay(30_000) } }
         viewModelScope.launch { while (true) { refreshLock(); delay(15_000) } }
         viewModelScope.launch { while (true) { delay(5_000); checkIdle() } }
         viewModelScope.launch { while (true) { checkDisplaySchedule(); delay(15_000) } }
@@ -411,58 +410,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun updateSensors(s: SensorSettings) {
         sensors = s
         save()
+        refreshTempsNow()
     }
 
     fun refreshTempsNow() {
         viewModelScope.launch { refreshTemps() }
     }
 
-    private suspend fun refreshTemps() {
-        val s = sensors
-        if (!s.hasHost) {
-            indoorTemp = null
-            outdoorTemp = null
-            tempError = null
-            return
+    private suspend fun readSensor(s: BluSensor): SensorReading {
+        if (!s.configured) return SensorReading()
+        val gw = s.gatewayActorId?.let { actor(it) }?.takeIf { it.hasHost }
+            ?: return SensorReading(error = "Gateway nicht gefunden")
+        return try {
+            BluSensors.read(gw, s)
+        } catch (e: Exception) {
+            SensorReading(error = e.message ?: "nicht erreichbar")
         }
-        val c = ShellyClient(s.host.trim(), s.password)
-        val inside = runCatching { c.temperature(s.indoorId) }
-        val outside = runCatching { c.temperature(s.outdoorId) }
-        indoorTemp = inside.getOrNull()
-        outdoorTemp = outside.getOrNull()
-        tempError = (inside.exceptionOrNull() ?: outside.exceptionOrNull())?.message
     }
 
-    /** Liest alle temperature:*-Komponenten des Add-on-Shellys (ID → °C) */
-    suspend fun discoverSensors(): List<Pair<Int, Double?>> {
-        val st = ShellyClient(sensors.host.trim(), sensors.password).fullStatus()
-        return st.keys().asSequence()
-            .filter { it.startsWith("temperature:") }
-            .mapNotNull { key ->
-                key.substringAfter(':').toIntOrNull()?.let { id ->
-                    val o = st.optJSONObject(key)
-                    id to (if (o != null && o.has("tC") && !o.isNull("tC")) o.getDouble("tC") else null)
-                }
-            }
-            .sortedBy { it.first }
-            .toList()
+    private suspend fun refreshTemps() {
+        indoor = readSensor(sensors.indoor)
+        outdoor = readSensor(sensors.outdoor)
     }
 
-    // ---- Kameras ----
-
-    fun addCamera() {
-        cameras = cameras + CameraConfig(name = "Kamera ${cameras.size + 1}")
-        save()
-    }
-
-    fun updateCamera(c: CameraConfig) {
-        cameras = cameras.map { if (it.id == c.id) c else it }
-        save()
-    }
-
-    fun deleteCamera(id: String) {
-        cameras = cameras.filterNot { it.id == id }
-        save()
+    /** BLU-Fühler am gewählten Gateway (1PM Mini) */
+    suspend fun discoverBlu(gatewayActorId: String): List<BluSensors.Device> {
+        val gw = actor(gatewayActorId) ?: throw ShellyException("Gateway nicht gefunden")
+        if (!gw.hasHost) throw ShellyException("Für ${gw.name} ist keine IP-Adresse eingetragen")
+        return BluSensors.discover(gw)
     }
 
     // ---- Display / Ruhebildschirm ----

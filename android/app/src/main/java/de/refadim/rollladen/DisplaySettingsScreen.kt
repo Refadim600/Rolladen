@@ -40,6 +40,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -158,7 +160,7 @@ fun DisplaySettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                     MotionBlock(vm)
 
                     HorizontalDivider()
-                    SectionTitle("Temperaturen (Shelly mit Plus Add-on)")
+                    SectionTitle("Temperaturen (Shelly BLU H&T)")
                     SensorSettingsBlock(vm)
 
                     HorizontalDivider()
@@ -219,73 +221,94 @@ private fun LazyGridScope.fullWidth(content: @Composable () -> Unit) {
 
 @Composable
 private fun SensorSettingsBlock(vm: AppViewModel) {
-    val s = vm.sensors
-    val scope = rememberCoroutineScope()
-    var indoorText by remember { mutableStateOf(s.indoorId.toString()) }
-    var outdoorText by remember { mutableStateOf(s.outdoorId.toString()) }
-    var found by remember { mutableStateOf<String?>(null) }
-
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedTextField(
-            s.host, { vm.updateSensors(vm.sensors.copy(host = it.trim())) },
-            label = { Text("IP-Adresse des Shellys mit Add-on") }, placeholder = { Text("192.168.178.60") },
-            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            s.password, { vm.updateSensors(vm.sensors.copy(password = it)) },
-            label = { Text("Passwort (falls gesetzt)") }, singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedTextField(
-                indoorText, { t ->
-                    indoorText = t
-                    t.toIntOrNull()?.let { vm.updateSensors(vm.sensors.copy(indoorId = it)) }
-                },
-                label = { Text("Fühler innen (ID)") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.weight(1f),
-            )
-            OutlinedTextField(
-                outdoorText, { t ->
-                    outdoorText = t
-                    t.toIntOrNull()?.let { vm.updateSensors(vm.sensors.copy(outdoorId = it)) }
-                },
-                label = { Text("Fühler außen (ID)") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.weight(1f),
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = {
-                found = "Suche …"
-                scope.launch {
-                    found = try {
-                        val list = vm.discoverSensors()
-                        if (list.isEmpty()) "Keine Temperaturfühler gefunden. DS18B20 im Shelly-Webinterface unter Add-on einrichten."
-                        else list.joinToString("\n") { (id, t) -> "ID $id: ${t?.let { "%.1f °C".format(it) } ?: "kein Wert"}" }
-                    } catch (e: Exception) {
-                        "✗ ${e.message}"
-                    }
-                    vm.refreshTempsNow()
-                }
-            }, enabled = s.hasHost) { Text("Fühler suchen") }
-            Text(
-                "Innen ${vm.indoorTemp?.let { "%.1f °C".format(it) } ?: "–"} · Außen ${vm.outdoorTemp?.let { "%.1f °C".format(it) } ?: "–"}",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
-        found?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        BluSensorRow("Innen", vm.sensors.indoor, vm.indoor, vm) { vm.updateSensors(vm.sensors.copy(indoor = it)) }
+        BluSensorRow("Außen", vm.sensors.outdoor, vm.outdoor, vm) { vm.updateSensors(vm.sensors.copy(outdoor = it)) }
         Text(
-            "Die DS18B20 bekommen am Add-on die IDs 100, 101, … in der Reihenfolge, in der sie eingerichtet wurden. " +
-                "„Fühler suchen“ zeigt die IDs mit aktuellem Wert, damit du innen und außen zuordnen kannst.",
+            "Die Fühler werden in der Shelly-App bzw. im Webinterface an einem 1PM Mini Gen3 angelernt (Fühler im " +
+                "Bluetooth-Modus). Hier wählst du diesen 1PM Mini als Gateway und tippst auf „Fühler suchen“. Der Name " +
+                "aus dem Shelly-Webinterface erscheint in der Liste. Bei Batterie ≤ ${BluSensors.LOW_BATTERY} % zeigt " +
+                "die Wetterseite eine Warnung.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
+
+@Composable
+private fun BluSensorRow(label: String, s: BluSensor, r: SensorReading, vm: AppViewModel, onChange: (BluSensor) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var menu by remember { mutableStateOf(false) }
+    var found by remember { mutableStateOf<List<BluSensors.Device>?>(null) }
+    var status by remember { mutableStateOf<String?>(null) }
+    val gateways = vm.actors.filter { it.hasHost }
+    val gw = s.gatewayActorId?.let { vm.actor(it) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Fühler $label", style = MaterialTheme.typography.titleSmall)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) {
+                OutlinedButton(onClick = { menu = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Gateway: " + (gw?.name ?: "wählen"), maxLines = 1)
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (gateways.isEmpty()) DropdownMenuItem(
+                        text = { Text("Zuerst unter Schalter einen 1PM Mini mit IP eintragen") }, onClick = { menu = false },
+                    )
+                    gateways.forEach { a ->
+                        DropdownMenuItem(text = { Text("${a.name} (${a.host})") }, onClick = {
+                            menu = false
+                            found = null
+                            onChange(BluSensor(gatewayActorId = a.id))
+                        })
+                    }
+                }
+            }
+            OutlinedButton(onClick = {
+                val id = s.gatewayActorId ?: return@OutlinedButton
+                status = "Suche …"
+                found = null
+                scope.launch {
+                    try {
+                        val list = vm.discoverBlu(id)
+                        found = list
+                        status = if (list.isEmpty()) "Keine BLU-Fühler mit Temperatur an diesem Gateway gefunden." else null
+                    } catch (e: Exception) {
+                        status = "✗ ${e.message}"
+                    }
+                }
+            }, enabled = s.gatewayActorId != null) { Text("Fühler suchen") }
+        }
+        status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        found?.forEach { d ->
+            val chosen = d.addr == s.addr
+            OutlinedButton(onClick = {
+                onChange(s.copy(addr = d.addr, name = d.name, tempId = d.tempId, humId = d.humId, battId = d.battId))
+                found = null
+            }, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    (if (chosen) "✓ " else "") + d.name + " · " +
+                        (d.temp?.let { "%.1f °C".format(it) } ?: "–") +
+                        (d.hum?.let { " · %.0f %%".format(it) } ?: "") +
+                        (d.batt?.let { " · Batt. $it %" } ?: ""),
+                    maxLines = 1,
+                )
+            }
+        }
+        if (s.configured) {
+            Text(
+                "Zugeordnet: ${s.name.ifEmpty { "BLU-Fühler" }} · " + when {
+                    r.error != null -> "✗ ${r.error}"
+                    else -> (r.temp?.let { "%.1f °C".format(it) } ?: "–") +
+                        (r.hum?.let { " · %.0f %%".format(it) } ?: "") +
+                        (r.batt?.let { " · Batterie $it %" + if (r.lowBattery) " (schwach)" else "" } ?: "")
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (r.error != null || r.lowBattery) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+}
+
 
 @Composable
 private fun WeatherSettingsBlock(vm: AppViewModel) {

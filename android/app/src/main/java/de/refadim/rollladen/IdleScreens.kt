@@ -29,7 +29,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.Thermostat
+import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -121,6 +123,12 @@ private val shadowStyle = TextStyle(shadow = Shadow(Color.Black, Offset(2f, 2f),
 
 private fun tempText(t: Double?) = t?.let { "%.1f °C".format(Locale.GERMAN, it) } ?: "– °C"
 
+private fun humText(h: Double?) = h?.let { "%.0f %%".format(Locale.GERMAN, it) } ?: "– %"
+
+/** Kurzfassung für die Diashow: „21,3 °C · 45 %“ (+ Batteriehinweis) */
+private fun shortReading(r: SensorReading): String =
+    tempText(r.temp) + (r.hum?.let { " · " + humText(it) } ?: "") + (if (r.lowBattery) " · Batterie!" else "")
+
 private sealed interface IdlePage {
     data object Slides : IdlePage
     data object Weather : IdlePage
@@ -206,9 +214,9 @@ private fun SlideshowPage(vm: AppViewModel) {
         Column(Modifier.align(Alignment.BottomStart).padding(28.dp)) {
             Text(now.format(clockFormat), color = Color.White, fontSize = 64.sp, fontWeight = FontWeight.Light, style = shadowStyle)
             Text(now.format(dateFormat), color = Color.White, fontSize = 22.sp, style = shadowStyle)
-            if (vm.sensors.hasHost) {
+            if (vm.sensors.any) {
                 Text(
-                    "Innen ${tempText(vm.indoorTemp)}  ·  Außen ${tempText(vm.outdoorTemp)}",
+                    "Innen ${shortReading(vm.indoor)}   Außen ${shortReading(vm.outdoor)}",
                     color = Color.White, fontSize = 20.sp, style = shadowStyle,
                     modifier = Modifier.padding(top = 6.dp),
                 )
@@ -231,18 +239,12 @@ private fun WeatherPage(vm: AppViewModel) {
                     color = MaterialTheme.colorScheme.onSurface)
                 Text(now.format(dateFormat), style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface)
-                TempTile("Innen", vm.indoorTemp, Modifier.fillMaxWidth())
-                TempTile("Außen", vm.outdoorTemp, Modifier.fillMaxWidth())
-                when {
-                    !vm.sensors.hasHost -> Text(
-                        "Temperaturfühler unter Einstellungen → Ruhebildschirm & Wetter eintragen.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    vm.tempError != null -> Text(
-                        "Fühler: ${vm.tempError}", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
+                TempTile("Innen", vm.indoor, vm.sensors.indoor.configured, Modifier.fillMaxWidth())
+                TempTile("Außen", vm.outdoor, vm.sensors.outdoor.configured, Modifier.fillMaxWidth())
+                if (!vm.sensors.any) Text(
+                    "Temperaturfühler unter Einstellungen → Ruhebildschirm & Wetter zuordnen.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         val map: @Composable (Modifier) -> Unit = { mod ->
@@ -269,14 +271,35 @@ private fun WeatherPage(vm: AppViewModel) {
 }
 
 @Composable
-private fun TempTile(label: String, value: Double?, modifier: Modifier = Modifier) {
+private fun TempTile(label: String, r: SensorReading, configured: Boolean, modifier: Modifier = Modifier) {
     ElevatedCard(modifier) {
         Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Thermostat, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.width(12.dp))
             Column {
                 Text(label, style = MaterialTheme.typography.titleMedium)
-                Text(tempText(value), fontSize = 44.sp, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(tempText(r.temp), fontSize = 44.sp, fontWeight = FontWeight.Bold)
+                    if (r.hum != null) {
+                        Spacer(Modifier.width(12.dp))
+                        Icon(Icons.Filled.WaterDrop, null, Modifier.size(20.dp).padding(bottom = 8.dp),
+                            tint = MaterialTheme.colorScheme.primary)
+                        Text(humText(r.hum), fontSize = 22.sp, modifier = Modifier.padding(bottom = 6.dp))
+                    }
+                }
+                when {
+                    !configured -> {}
+                    r.error != null -> Text("Fühler: ${r.error}", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error)
+                    r.lowBattery -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.BatteryAlert, null, Modifier.size(18.dp), tint = Color(0xFFE65100))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Batterie schwach (${r.batt} %) – bitte wechseln", style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFE65100), fontWeight = FontWeight.Bold)
+                    }
+                    r.stale -> Text("Keine aktuelle Messung seit über 30 Minuten", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error)
+                }
             }
         }
     }

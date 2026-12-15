@@ -171,16 +171,26 @@ data class AppSettings(
     val zone: ZoneId get() = runCatching { ZoneId.of(timeZone) }.getOrDefault(ZoneId.systemDefault())
 }
 
-/** Shelly mit Plus Add-on und DS18B20-Fühlern */
+/** Ein Shelly BLU H&T: Gateway (einer der 1PM Mini) und die bthomesensor-IDs am Gateway */
+@Serializable
+data class BluSensor(
+    val gatewayActorId: String? = null,
+    val addr: String = "",
+    val name: String = "",
+    val tempId: Int? = null,
+    val humId: Int? = null,
+    val battId: Int? = null,
+) {
+    val configured: Boolean get() = gatewayActorId != null && tempId != null
+}
+
+/** Innen- und Außenfühler (Shelly BLU H&T) */
 @Serializable
 data class SensorSettings(
-    val host: String = "",
-    val password: String = "",
-    /** Komponenten-ID des Fühlers, z. B. 100 für temperature:100 */
-    val indoorId: Int = 100,
-    val outdoorId: Int = 101,
+    val indoor: BluSensor = BluSensor(),
+    val outdoor: BluSensor = BluSensor(),
 ) {
-    val hasHost: Boolean get() = host.isNotBlank()
+    val any: Boolean get() = indoor.configured || outdoor.configured
 }
 
 @Serializable
