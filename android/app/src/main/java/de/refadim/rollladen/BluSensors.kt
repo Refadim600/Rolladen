@@ -74,18 +74,39 @@ object BluSensors {
         return Found(devices, "Gateway meldet $devCount BLU-Geräte und $sensorCount Messwerte, davon ${devices.size} mit Temperatur.")
     }
 
-    /** Aktuelle Messwerte eines zugeordneten Fühlers */
+    /**
+     * Aktuelle Messwerte eines zugeordneten Fühlers. Die Messwerte werden über die Bluetooth-Adresse
+     * gesucht, nicht über die IDs: Diese verschieben sich, wenn am Gateway Geräte hinzukommen oder
+     * in anderer Reihenfolge angelernt werden.
+     */
     suspend fun read(gateway: SwitchActor, s: BluSensor): SensorReading {
-        val c = gateway.client()
-        suspend fun get(id: Int?): JSONObject? = id?.let {
-            c.call("BTHomeSensor.GetStatus", JSONObject().put("id", it)) as? JSONObject
+        val comps = gateway.client().bthomeComponents()
+        var t: JSONObject? = null
+        var h: JSONObject? = null
+        var b: JSONObject? = null
+        val addr = s.addr.lowercase()
+        if (addr.isNotEmpty()) {
+            for ((key, pair) in comps) {
+                if (!key.startsWith("bthomesensor:")) continue
+                val (cfg, st) = pair
+                if (cfg.optString("addr").lowercase() != addr) continue
+                when (cfg.optInt("obj_id", -1)) {
+                    in TEMP_IDS -> if (t == null) t = st
+                    in HUM_IDS -> if (h == null) h = st
+                    BATT_ID -> if (b == null) b = st
+                }
+            }
+        } else {
+            t = s.tempId?.let { comps["bthomesensor:$it"]?.second }
+            h = s.humId?.let { comps["bthomesensor:$it"]?.second }
+            b = s.battId?.let { comps["bthomesensor:$it"]?.second }
         }
-        val t = get(s.tempId)
+        if (t == null) return SensorReading(error = "Fühler am Gateway nicht gefunden – bitte „Fühler suchen“")
         return SensorReading(
             temp = num(t),
-            hum = num(get(s.humId)),
-            batt = num(get(s.battId))?.toInt(),
-            updatedEpoch = t?.optLong("last_updated_ts", 0L)?.takeIf { it > 0 },
+            hum = num(h),
+            batt = num(b)?.toInt(),
+            updatedEpoch = t.optLong("last_updated_ts", 0L).takeIf { it > 0 },
         )
     }
 
