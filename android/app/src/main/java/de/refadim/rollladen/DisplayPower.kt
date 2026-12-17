@@ -387,8 +387,15 @@ class MotionListener(private val scope: CoroutineScope, private val onMotion: ()
     private suspend fun loop(host: String, key: String) {
         while (currentCoroutineContext().isActive) {
             val closed = CompletableDeferred<Unit>()
+            // Während der Eingabe kann die Adresse unvollständig sein (z. B. „192.168.178.“ oder „…:“):
+            // dann nicht verbinden statt abzustürzen
+            val request = try {
+                Request.Builder().url("ws://$host/rpc").build()
+            } catch (e: IllegalArgumentException) {
+                return
+            }
             val ws = http.newWebSocket(
-                Request.Builder().url("ws://$host/rpc").build(),
+                request,
                 object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
                         webSocket.send(JSONObject().put("id", 1).put("src", src).put("method", "Shelly.GetDeviceInfo").toString())
