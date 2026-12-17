@@ -278,13 +278,13 @@ private fun TempTile(label: String, r: SensorReading, configured: Boolean, modif
             Spacer(Modifier.width(12.dp))
             Column {
                 Text(label, style = MaterialTheme.typography.titleMedium)
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(tempText(r.temp), fontSize = 44.sp, fontWeight = FontWeight.Bold)
-                    if (r.hum != null) {
-                        Spacer(Modifier.width(12.dp))
-                        Icon(Icons.Filled.WaterDrop, null, Modifier.size(20.dp).padding(bottom = 8.dp),
-                            tint = MaterialTheme.colorScheme.primary)
-                        Text(humText(r.hum), fontSize = 22.sp, modifier = Modifier.padding(bottom = 6.dp))
+                Text(tempText(r.temp), fontSize = 44.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                // Luftfeuchte unter der Temperatur
+                if (r.hum != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.WaterDrop, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(6.dp))
+                        Text(humText(r.hum) + " Luftfeuchte", fontSize = 26.sp, maxLines = 1, softWrap = false)
                     }
                 }
                 when {

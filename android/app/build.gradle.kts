@@ -16,8 +16,8 @@ android {
         // 33 statt 35: Ab Ziel-API 34 darf eine App den Bildschirm nur noch mit Sonderfreigabe
         // einschalten (Display-Zeitplan, Bewegungsmelder). Mit 33 funktioniert das Wecken direkt.
         targetSdk = 33
-        versionCode = 22
-        versionName = "2.5.2"
+        versionCode = 23
+        versionName = "2.5.3"
     }
 
     // Fester Schlüssel im Repo: Jeder Build hat dieselbe Signatur, Updates lassen sich drüber installieren.
