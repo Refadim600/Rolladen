@@ -269,9 +269,11 @@ private fun BluSensorRow(label: String, s: BluSensor, r: SensorReading, vm: AppV
                 found = null
                 scope.launch {
                     try {
-                        val list = vm.discoverBlu(id)
-                        found = list
-                        status = if (list.isEmpty()) "Keine BLU-Fühler mit Temperatur an diesem Gateway gefunden." else null
+                        val res = vm.discoverBlu(id)
+                        found = res.devices
+                        status = res.info + if (res.devices.isEmpty())
+                            " In der Shelly-App muss der Fühler am Gateway als Gerät hinzugefügt sein " +
+                                "(Webinterface des 1PM Mini → Komponenten/Bluetooth-Geräte)." else ""
                     } catch (e: Exception) {
                         status = "✗ ${e.message}"
                     }

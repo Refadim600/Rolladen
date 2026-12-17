@@ -434,7 +434,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** BLU-Fühler am gewählten Gateway (1PM Mini) */
-    suspend fun discoverBlu(gatewayActorId: String): List<BluSensors.Device> {
+    suspend fun discoverBlu(gatewayActorId: String): BluSensors.Found {
         val gw = actor(gatewayActorId) ?: throw ShellyException("Gateway nicht gefunden")
         if (!gw.hasHost) throw ShellyException("Für ${gw.name} ist keine IP-Adresse eingetragen")
         return BluSensors.discover(gw)
@@ -512,12 +512,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Bewegungssensoren (BTHome, obj_id 0x21) am Gateway-Shelly: ID → Name */
     suspend fun discoverMotionSensors(): List<Pair<Int, String>> {
-        val cfg = ShellyClient(display.motionHost.trim(), "").call("Shelly.GetConfig") as? JSONObject ?: JSONObject()
-        val all = cfg.keys().asSequence().filter { it.startsWith("bthomesensor:") }.mapNotNull { key ->
-            val o = cfg.optJSONObject(key) ?: return@mapNotNull null
+        val comps = ShellyClient(display.motionHost.trim(), "").bthomeComponents()
+        // Gerätenamen (bthomedevice) über die Bluetooth-Adresse zuordnen
+        val devNames = comps.filterKeys { it.startsWith("bthomedevice:") }.values
+            .associate { (cfg, _) -> cfg.optString("addr").lowercase() to cfg.optString("name") }
+        val all = comps.filterKeys { it.startsWith("bthomesensor:") }.mapNotNull { (key, pair) ->
+            val o = pair.first
             val id = key.substringAfter(':').toIntOrNull() ?: return@mapNotNull null
-            Triple(id, o.optString("name").takeIf { n -> n.isNotBlank() && n != "null" } ?: "ohne Namen", o.optInt("obj_id", -1))
-        }.toList()
+            val name = o.optString("name").takeIf { n -> n.isNotBlank() && n != "null" }
+                ?: devNames[o.optString("addr").lowercase()]?.takeIf { n -> n.isNotBlank() && n != "null" }
+                ?: "ohne Namen"
+            Triple(id, name, o.optInt("obj_id", -1))
+        }
         val motionOnly = all.filter { it.third == 0x21 }
         return (motionOnly.ifEmpty { all }).sortedBy { it.first }.map { it.first to it.second }
     }

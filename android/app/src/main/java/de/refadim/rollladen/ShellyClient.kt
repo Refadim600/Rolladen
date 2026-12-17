@@ -81,6 +81,45 @@ class ShellyClient(private val host: String, private val password: String) {
 
     suspend fun fullStatus(): JSONObject = call("Shelly.GetStatus") as? JSONObject ?: JSONObject()
 
+    /**
+     * Dynamische Komponenten (z. B. bthomedevice/bthomesensor der BLU-Geräte) mit Konfiguration und Status.
+     * Ergebnis: Schlüssel (z. B. "bthomesensor:200") → (config, status). Fällt bei älterer Firmware auf
+     * Shelly.GetConfig/GetStatus zurück.
+     */
+    suspend fun bthomeComponents(): Map<String, Pair<JSONObject, JSONObject>> {
+        val out = linkedMapOf<String, Pair<JSONObject, JSONObject>>()
+        try {
+            var offset = 0
+            while (true) {
+                val r = call(
+                    "Shelly.GetComponents",
+                    JSONObject().put("offset", offset).put("dynamic_only", true)
+                        .put("include", JSONArray().put("config").put("status")),
+                ) as? JSONObject ?: break
+                val arr = r.optJSONArray("components") ?: break
+                for (i in 0 until arr.length()) {
+                    val c = arr.optJSONObject(i) ?: continue
+                    val key = c.optString("key")
+                    if (key.startsWith("bthome")) {
+                        out[key] = (c.optJSONObject("config") ?: JSONObject()) to (c.optJSONObject("status") ?: JSONObject())
+                    }
+                }
+                offset += arr.length()
+                if (arr.length() == 0 || offset >= r.optInt("total", offset)) break
+            }
+            if (out.isNotEmpty()) return out
+        } catch (e: ShellyException) {
+            if (e.message?.startsWith("Shelly meldet") != true) throw e
+        }
+        // Rückfall: ältere Firmware
+        val cfg = call("Shelly.GetConfig") as? JSONObject ?: JSONObject()
+        val st = fullStatus()
+        for (key in cfg.keys().asSequence().toList()) {
+            if (key.startsWith("bthome")) out[key] = (cfg.optJSONObject(key) ?: JSONObject()) to (st.optJSONObject(key) ?: JSONObject())
+        }
+        return out
+    }
+
     // ---- Eingänge (Plus i4 DC) ----
 
     suspend fun setInputButton(id: Int) {

@@ -28,24 +28,31 @@ object BluSensors {
         val batt: Int?,
     )
 
-    /** Alle BLU-Fühler mit Temperatur am Gateway, nach Bluetooth-Adresse zusammengefasst */
-    suspend fun discover(gateway: SwitchActor): List<Device> {
-        val client = gateway.client()
-        val cfg = client.call("Shelly.GetConfig") as? JSONObject ?: JSONObject()
-        val st = client.fullStatus()
+    /** Ergebnis der Suche plus kurzer Befund für die Anzeige */
+    data class Found(val devices: List<Device>, val info: String)
 
+    /** Alle BLU-Fühler mit Temperatur am Gateway, nach Bluetooth-Adresse zusammengefasst */
+    suspend fun discover(gateway: SwitchActor): Found {
+        val comps = gateway.client().bthomeComponents()
         val names = mutableMapOf<String, String>()
         val bySensor = mutableMapOf<String, MutableMap<String, Int>>() // addr → (Art → ID)
-        for (key in cfg.keys().asSequence().toList()) {
-            val o = cfg.optJSONObject(key) ?: continue
-            val addr = o.optString("addr").lowercase()
-            if (addr.isEmpty()) continue
+        val values = mutableMapOf<Int, Double?>()
+        var devCount = 0
+        var sensorCount = 0
+        for ((key, pair) in comps) {
+            val (cfg, st) = pair
+            val addr = cfg.optString("addr").lowercase()
             when {
-                key.startsWith("bthomedevice:") ->
-                    o.optString("name").takeIf { it.isNotBlank() && it != "null" }?.let { names[addr] = it }
+                key.startsWith("bthomedevice:") -> {
+                    devCount++
+                    if (addr.isNotEmpty()) cfg.optString("name").takeIf { it.isNotBlank() && it != "null" }?.let { names[addr] = it }
+                }
                 key.startsWith("bthomesensor:") -> {
+                    sensorCount++
                     val id = key.substringAfter(':').toIntOrNull() ?: continue
-                    val kind = when (o.optInt("obj_id", -1)) {
+                    values[id] = if (st.has("value") && !st.isNull("value")) st.optDouble("value").takeIf { !it.isNaN() } else null
+                    if (addr.isEmpty()) continue
+                    val kind = when (cfg.optInt("obj_id", -1)) {
                         in TEMP_IDS -> "t"
                         in HUM_IDS -> "h"
                         BATT_ID -> "b"
@@ -55,27 +62,35 @@ object BluSensors {
                 }
             }
         }
-        return bySensor.filter { it.value.containsKey("t") }.map { (addr, ids) ->
+        val devices = bySensor.filter { it.value.containsKey("t") }.map { (addr, ids) ->
             Device(
                 addr = addr,
                 name = names[addr] ?: "BLU-Fühler",
                 tempId = ids["t"], humId = ids["h"], battId = ids["b"],
-                temp = value(st, ids["t"]), hum = value(st, ids["h"]), batt = value(st, ids["b"])?.toInt(),
+                temp = ids["t"]?.let { values[it] }, hum = ids["h"]?.let { values[it] },
+                batt = ids["b"]?.let { values[it] }?.toInt(),
             )
         }.sortedBy { it.name }
+        return Found(devices, "Gateway meldet $devCount BLU-Geräte und $sensorCount Messwerte, davon ${devices.size} mit Temperatur.")
     }
 
     /** Aktuelle Messwerte eines zugeordneten Fühlers */
     suspend fun read(gateway: SwitchActor, s: BluSensor): SensorReading {
-        val st = gateway.client().fullStatus()
-        val ts = s.tempId?.let { st.optJSONObject("bthomesensor:$it") }?.optLong("last_updated_ts", 0L) ?: 0L
+        val c = gateway.client()
+        suspend fun get(id: Int?): JSONObject? = id?.let {
+            c.call("BTHomeSensor.GetStatus", JSONObject().put("id", it)) as? JSONObject
+        }
+        val t = get(s.tempId)
         return SensorReading(
-            temp = value(st, s.tempId),
-            hum = value(st, s.humId),
-            batt = value(st, s.battId)?.toInt(),
-            updatedEpoch = ts.takeIf { it > 0 },
+            temp = num(t),
+            hum = num(get(s.humId)),
+            batt = num(get(s.battId))?.toInt(),
+            updatedEpoch = t?.optLong("last_updated_ts", 0L)?.takeIf { it > 0 },
         )
     }
+
+    private fun num(o: JSONObject?): Double? =
+        if (o != null && o.has("value") && !o.isNull("value")) o.optDouble("value").takeIf { !it.isNaN() } else null
 
     private fun value(st: JSONObject, id: Int?): Double? {
         val o = id?.let { st.optJSONObject("bthomesensor:$it") } ?: return null
