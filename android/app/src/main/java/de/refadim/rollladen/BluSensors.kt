@@ -111,7 +111,14 @@ object BluSensors {
     }
 
     /** Messwerte des Bewegungsmelders (BLU Motion) */
-    data class MotionValues(val motion: Boolean?, val lux: Double?, val batt: Int?, val updatedEpoch: Long?)
+    data class MotionValues(
+        val motion: Boolean?,
+        val lux: Double?,
+        val batt: Int?,
+        val updatedEpoch: Long?,
+        /** Alle Werte dieses Sensors am Gateway (ID, Objekt-ID, Wert) – zur Kontrolle */
+        val raw: String = "",
+    )
 
     /**
      * Liest alle Werte des BLU Motion, zu dem der Bewegungs-Messwert sensorId gehört
@@ -123,18 +130,28 @@ object BluSensors {
         val addr = own.first.optString("addr").lowercase()
         var lux: JSONObject? = null
         var batt: JSONObject? = null
+        var other: JSONObject? = null
+        val raw = mutableListOf<String>()
         if (addr.isNotEmpty()) {
             for ((key, pair) in comps) {
                 if (!key.startsWith("bthomesensor:") || pair.first.optString("addr").lowercase() != addr) continue
-                when (pair.first.optInt("obj_id", -1)) {
-                    0x05 -> if (lux == null) lux = pair.second
+                val obj = pair.first.optInt("obj_id", -1)
+                raw += "${key.substringAfter(':')}: 0x%02X=%s".format(obj, pair.second.opt("value")?.toString() ?: "–")
+                when (obj) {
+                    0x05, 0x4B -> if (lux == null) lux = pair.second
                     BATT_ID -> if (batt == null) batt = pair.second
+                    0x21, 0x3A, 0x00 -> {}
+                    else -> if (other == null) other = pair.second
                 }
             }
         }
+        // Falls die Helligkeit mit anderer Objekt-ID gemeldet wird: den verbleibenden Wert nehmen
+        if (lux == null) lux = other
         val st = own.second
         val motion = if (st.has("value") && !st.isNull("value")) st.optBoolean("value", false) else null
-        return MotionValues(motion, num(lux), num(batt)?.toInt(), st.optLong("last_updated_ts", 0L).takeIf { it > 0 })
+        return MotionValues(
+            motion, num(lux), num(batt)?.toInt(), st.optLong("last_updated_ts", 0L).takeIf { it > 0 }, raw.joinToString("  ·  "),
+        )
     }
 
     private fun num(o: JSONObject?): Double? =

@@ -673,6 +673,8 @@ private fun MotionValuesView(host: String, sensorId: Int) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (low) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                 )
+                if (v.raw.isNotEmpty()) Text("Rohwerte am Gateway: ${v.raw}", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                 v.updatedEpoch?.let {
                     val t = java.time.Instant.ofEpochSecond(it).atZone(java.time.ZoneId.systemDefault()).toLocalTime()
                     Text("Letzte Meldung des Sensors: %02d:%02d:%02d Uhr".format(t.hour, t.minute, t.second),
