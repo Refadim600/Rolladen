@@ -110,6 +110,33 @@ object BluSensors {
         )
     }
 
+    /** Messwerte des Bewegungsmelders (BLU Motion) */
+    data class MotionValues(val motion: Boolean?, val lux: Double?, val batt: Int?, val updatedEpoch: Long?)
+
+    /**
+     * Liest alle Werte des BLU Motion, zu dem der Bewegungs-Messwert sensorId gehört
+     * (gleiche Bluetooth-Adresse): Bewegung 0x21, Helligkeit 0x05, Batterie 0x01.
+     */
+    suspend fun readMotion(host: String, sensorId: Int): MotionValues? {
+        val comps = ShellyClient(host.trim(), "").bthomeComponents()
+        val own = comps["bthomesensor:$sensorId"] ?: return null
+        val addr = own.first.optString("addr").lowercase()
+        var lux: JSONObject? = null
+        var batt: JSONObject? = null
+        if (addr.isNotEmpty()) {
+            for ((key, pair) in comps) {
+                if (!key.startsWith("bthomesensor:") || pair.first.optString("addr").lowercase() != addr) continue
+                when (pair.first.optInt("obj_id", -1)) {
+                    0x05 -> if (lux == null) lux = pair.second
+                    BATT_ID -> if (batt == null) batt = pair.second
+                }
+            }
+        }
+        val st = own.second
+        val motion = if (st.has("value") && !st.isNull("value")) st.optBoolean("value", false) else null
+        return MotionValues(motion, num(lux), num(batt)?.toInt(), st.optLong("last_updated_ts", 0L).takeIf { it > 0 })
+    }
+
     private fun num(o: JSONObject?): Double? =
         if (o != null && o.has("value") && !o.isNull("value")) o.optDouble("value").takeIf { !it.isNaN() } else null
 

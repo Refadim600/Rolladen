@@ -564,9 +564,10 @@ private fun MotionBlock(vm: AppViewModel) {
                 "Letzte Bewegung: " + (vm.lastMotion?.let { "%02d:%02d:%02d Uhr".format(it.hour, it.minute, it.second) } ?: "–"),
                 style = MaterialTheme.typography.bodyMedium,
             )
+            MotionValuesView(d.motionHost, d.motionSensorId)
             Text(
                 "Der BLU Motion funkt per Bluetooth. Er wird in der Shelly-App bzw. im Webinterface an einem Gen3-Shelly " +
-                    "in der Nähe des Eingangs angelernt (z. B. einem 1PM Mini Gen3, Bluetooth-Gateway einschalten). Dieser " +
+                    "in der Nähe des Eingangs angelernt (bewährt: ein Shelly 2PM Gen3; mit dem 1PM Mini meldet der BLU Motion „Parse failed“). Dieser " +
                     "Shelly darf kein Passwort haben. Bei Bewegung schaltet die App das Display ein – nachts und auch dann, " +
                     "wenn es tagsüber von Hand ausgeschaltet wurde. Der Metall-Verteiler schirmt Bluetooth ab, dort " +
                     "verbaute Shellys eignen sich als Gateway nicht.",
@@ -634,5 +635,50 @@ private fun AdminRow() {
                 "wieder entzogen werden.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/** Aktuelle Messwerte des BLU Motion (alle 5 s neu, solange die Einstellungsseite offen ist) */
+@Composable
+private fun MotionValuesView(host: String, sensorId: Int) {
+    var values by remember { mutableStateOf<BluSensors.MotionValues?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(host, sensorId) {
+        values = null
+        error = null
+        if (host.isBlank()) return@LaunchedEffect
+        while (true) {
+            try {
+                values = BluSensors.readMotion(host, sensorId)
+                error = if (values == null) "Sensor-ID $sensorId am Gateway nicht gefunden" else null
+            } catch (e: Exception) {
+                error = e.message ?: "nicht erreichbar"
+            }
+            kotlinx.coroutines.delay(5_000)
+        }
+    }
+    val v = values
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text("Messwerte des Bewegungsmelders", style = MaterialTheme.typography.titleSmall)
+        when {
+            error != null -> Text("✗ $error", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            v == null -> Text("Lade …", style = MaterialTheme.typography.bodyMedium)
+            else -> {
+                Text("Bewegung: " + when (v.motion) { true -> "ja"; false -> "nein"; null -> "–" },
+                    style = MaterialTheme.typography.bodyMedium)
+                Text("Helligkeit: " + (v.lux?.let { "%.0f lx".format(it) } ?: "–"), style = MaterialTheme.typography.bodyMedium)
+                val low = v.batt != null && v.batt <= BluSensors.LOW_BATTERY
+                Text(
+                    "Batterie: " + (v.batt?.let { "$it %" + if (low) " – bitte wechseln" else "" } ?: "–"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (low) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                )
+                v.updatedEpoch?.let {
+                    val t = java.time.Instant.ofEpochSecond(it).atZone(java.time.ZoneId.systemDefault()).toLocalTime()
+                    Text("Letzte Meldung des Sensors: %02d:%02d:%02d Uhr".format(t.hour, t.minute, t.second),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
     }
 }
