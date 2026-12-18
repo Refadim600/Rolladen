@@ -162,7 +162,7 @@ fun OpenAllButton(busy: Boolean, onClick: () -> Unit) {
 private val UpGreen = Color(0xFF2E7D32)
 private val StopRed = Color(0xFFC62828)
 private val DownBlue = Color(0xFF1565C0)
-private val FieldHeight = 72.dp
+private val FieldHeight = 74.dp
 
 /**
  * Ein Rollladen: Beschriftung (Name, Status) über dem Tastenfeld.
