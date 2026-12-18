@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.draw.clip
@@ -102,17 +104,17 @@ fun ShuttersScreen(vm: AppViewModel, onEdit: (String) -> Unit) {
             OpenAllButton(busy = vm.groupBusy) { vm.runOnAll("Alle öffnen") { c, id -> c.open(id) } }
 
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Button3D(
                     "Alle stoppen", Icons.Filled.Stop, StopRed,
-                    Modifier.weight(1f).height(64.dp), horizontal = true, fontSize = 20.sp, iconSize = 28.dp,
+                    Modifier.weight(1f).height(50.dp), horizontal = true, fontSize = 19.sp, iconSize = 26.dp,
                     enabled = !vm.groupBusy,
                 ) { vm.runOnAll("Alle stoppen") { c, id -> c.stop(id) } }
                 Button3D(
                     "Alle schließen", Icons.Filled.VerticalAlignBottom, DownBlue,
-                    Modifier.weight(1f).height(64.dp), horizontal = true, fontSize = 20.sp, iconSize = 28.dp,
+                    Modifier.weight(1f).height(50.dp), horizontal = true, fontSize = 19.sp, iconSize = 26.dp,
                     enabled = !vm.groupBusy,
                 ) { vm.runOnAll("Alle schließen") { c, id -> c.close(id) } }
             }
@@ -127,15 +129,19 @@ fun ShuttersScreen(vm: AppViewModel, onEdit: (String) -> Unit) {
 
             if (vm.autoLocked) LockBanner(vm, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 340.dp),
-                contentPadding = PaddingValues(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                items(vm.shutters, key = { it.id }) { s ->
-                    ShutterCard(s, vm.status[s.id], onClick = { onEdit(s.id) }, onCommand = { op -> vm.command(s, op) })
+            // Querformat: 4 Spalten × 3 Reihen = 12 Rollläden auf einen Blick, weitere durch Wischen
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val landscape = maxWidth > maxHeight
+                LazyVerticalGrid(
+                    columns = if (landscape) GridCells.Fixed(4) else GridCells.Adaptive(minSize = 300.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    items(vm.shutters, key = { it.id }) { s ->
+                        ShutterCard(s, vm.status[s.id], onClick = { onEdit(s.id) }, onCommand = { op -> vm.command(s, op) })
+                    }
                 }
             }
         }
@@ -147,8 +153,8 @@ fun ShuttersScreen(vm: AppViewModel, onEdit: (String) -> Unit) {
 fun OpenAllButton(busy: Boolean, onClick: () -> Unit) {
     Button3D(
         "ALLE ÖFFNEN", Icons.Filled.VerticalAlignTop, OpenGreen,
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp).height(84.dp),
-        horizontal = true, fontSize = 26.sp, iconSize = 34.dp, enabled = !busy, busy = busy, radius = 20.dp,
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp).height(60.dp),
+        horizontal = true, fontSize = 24.sp, iconSize = 30.dp, enabled = !busy, busy = busy, radius = 18.dp,
         onClick = onClick,
     )
 }
@@ -156,7 +162,7 @@ fun OpenAllButton(busy: Boolean, onClick: () -> Unit) {
 private val UpGreen = Color(0xFF2E7D32)
 private val StopRed = Color(0xFFC62828)
 private val DownBlue = Color(0xFF1565C0)
-private val FieldHeight = 112.dp
+private val FieldHeight = 72.dp
 
 /**
  * Ein Rollladen: Beschriftung (Name, Status) über dem Tastenfeld.
@@ -170,44 +176,51 @@ private fun ShutterCard(
     onClick: () -> Unit,
     onCommand: (suspend (ShellyClient, Int) -> Unit) -> Unit,
 ) {
-    val subtitle = when {
-        !s.hasHost -> "Nicht eingerichtet"
+    // Kurzer Status in der Zeile der Beschriftung: „0 % offen“ … „100 % offen“
+    val statusText = when {
+        !s.hasHost -> "nicht eingerichtet"
         status == null -> "…"
-        status.isFailure -> status.exceptionOrNull()?.message ?: "Fehler"
-        else -> status.getOrNull()!!.let { st -> st.position?.let { "${st.stateText} · $it % offen" } ?: st.stateText }
+        status.isFailure -> "Fehler"
+        else -> status.getOrNull()!!.let { st -> st.position?.let { "$it % offen" } ?: st.stateText }
     }
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp)) {
-            // Beschriftung über dem Tastenfeld
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            // Beschriftung und Status in einer Zeile über dem Tastenfeld
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick)
                     .padding(horizontal = 4.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text(s.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
-                    Text(
-                        subtitle, maxLines = 1,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (status?.isFailure == true) MaterialTheme.colorScheme.error
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text(
+                    s.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    statusText, maxLines = 1,
+                    style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
+                    color = if (status?.isFailure == true) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.width(4.dp))
                 Icon(Icons.Filled.Settings, "Einstellungen", tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp))
+                    modifier = Modifier.size(18.dp))
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
 
             // Tastenfeld
             if (s.hasHost) {
-                Row(Modifier.fillMaxWidth().height(FieldHeight), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button3D("Auf", Icons.Filled.KeyboardArrowUp, UpGreen, Modifier.weight(1f).fillMaxHeight()) {
+                Row(Modifier.fillMaxWidth().height(FieldHeight), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button3D("Auf", Icons.Filled.KeyboardArrowUp, UpGreen, Modifier.weight(1f).fillMaxHeight(),
+                        fontSize = 15.sp, iconSize = 28.dp) {
                         onCommand { c, id -> c.open(id) }
                     }
-                    Button3D("Stop", Icons.Filled.Stop, StopRed, Modifier.weight(1f).fillMaxHeight()) {
+                    Button3D("Stop", Icons.Filled.Stop, StopRed, Modifier.weight(1f).fillMaxHeight(),
+                        fontSize = 15.sp, iconSize = 28.dp) {
                         onCommand { c, id -> c.stop(id) }
                     }
-                    Button3D("Ab", Icons.Filled.KeyboardArrowDown, DownBlue, Modifier.weight(1f).fillMaxHeight()) {
+                    Button3D("Ab", Icons.Filled.KeyboardArrowDown, DownBlue, Modifier.weight(1f).fillMaxHeight(),
+                        fontSize = 15.sp, iconSize = 28.dp) {
                         onCommand { c, id -> c.close(id) }
                     }
                 }
@@ -221,7 +234,8 @@ private fun ShutterCard(
                     Text(
                         "Keine IP-Adresse – tippen zum Einrichten",
                         color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(12.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(8.dp),
                     )
                 }
             }
