@@ -272,21 +272,25 @@ private fun WeatherPage(vm: AppViewModel) {
 
 @Composable
 private fun TempTile(label: String, r: SensorReading, configured: Boolean, modifier: Modifier = Modifier) {
+    // Symbole in einer linken Spalte, Temperatur und Luftfeuchte bündig untereinander
+    val iconColumn = 48.dp
     ElevatedCard(modifier) {
-        Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Thermostat, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.width(12.dp))
-            Column {
-                Text(label, style = MaterialTheme.typography.titleMedium)
-                Text(tempText(r.temp), fontSize = 44.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                // Luftfeuchte unter der Temperatur
-                if (r.hum != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.WaterDrop, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(6.dp))
-                        Text(humText(r.hum) + " Luftfeuchte", fontSize = 26.sp, maxLines = 1, softWrap = false)
-                    }
+        Column(Modifier.padding(18.dp)) {
+            Text(label, style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(iconColumn), contentAlignment = Alignment.CenterStart) {
+                    Icon(Icons.Filled.Thermostat, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
                 }
+                Text(tempText(r.temp), fontSize = 44.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+            }
+            if (r.hum != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(iconColumn), contentAlignment = Alignment.CenterStart) {
+                        Icon(Icons.Filled.WaterDrop, null, Modifier.size(30.dp), tint = MaterialTheme.colorScheme.primary)
+                    }
+                    Text(humText(r.hum) + " Luftfeuchte", fontSize = 26.sp, maxLines = 1, softWrap = false)
+                }
+            }
                 when {
                     !configured -> {}
                     r.error != null -> Text("Fühler: ${r.error}", style = MaterialTheme.typography.bodySmall,
@@ -300,7 +304,6 @@ private fun TempTile(label: String, r: SensorReading, configured: Boolean, modif
                     r.stale -> Text("Keine aktuelle Messung seit über 30 Minuten", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error)
                 }
-            }
         }
     }
 }
