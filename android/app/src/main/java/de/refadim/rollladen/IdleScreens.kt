@@ -53,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -202,14 +203,7 @@ private fun SlideshowPage(vm: AppViewModel) {
                 targetState = images[index.coerceIn(0, images.lastIndex)],
                 animationSpec = tween(1_200),
                 label = "Diashow",
-            ) { uri ->
-                AsyncImage(
-                    model = Uri.parse(uri),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+            ) { uri -> SlideImage(uri) }
         }
         Column(Modifier.align(Alignment.BottomStart).padding(28.dp)) {
             Text(now.format(clockFormat), color = Color.White, fontSize = 64.sp, fontWeight = FontWeight.Light, style = shadowStyle)
@@ -222,6 +216,39 @@ private fun SlideshowPage(vm: AppViewModel) {
                 )
             }
         }
+    }
+}
+
+/**
+ * Ein Bild der Diashow. Querformat füllt den Bildschirm. Hochformat (bzw. Bilder, die schmaler sind als
+ * der Bildschirm) wird unverzerrt in voller Höhe gezeigt; die Ränder füllt eine abgedunkelte,
+ * unscharfe Vergrößerung desselben Bildes.
+ */
+@Composable
+private fun SlideImage(uri: String) {
+    var aspect by remember(uri) { mutableStateOf<Float?>(null) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val screenAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 1f
+        val a = aspect
+        // Deutlich schmaler als der Bildschirm (z. B. Hochformat auf waagerechtem Tablet): ganz zeigen
+        val fit = a != null && a < screenAspect * 0.85f
+        if (fit) {
+            AsyncImage(
+                model = Uri.parse(uri), contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().blur(40.dp),
+            )
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+        }
+        AsyncImage(
+            model = Uri.parse(uri),
+            contentDescription = null,
+            contentScale = if (fit) ContentScale.Fit else ContentScale.Crop,
+            onSuccess = { st ->
+                val size = st.painter.intrinsicSize
+                if (size.width > 0f && size.height > 0f) aspect = size.width / size.height
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 
