@@ -245,7 +245,7 @@ private fun ShutterCard(
 
 /** Taste mit 3D-Effekt: Verlauf hell → dunkel, Lichtkante, Schatten; beim Drücken sinkt sie ein. */
 @Composable
-private fun Button3D(
+internal fun Button3D(
     label: String,
     icon: ImageVector,
     base: Color,

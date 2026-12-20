@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,6 +51,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +64,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -70,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.MapTileProviderBasic
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
@@ -130,6 +134,8 @@ private fun humText(h: Double?) = h?.let { "%.0f %%".format(Locale.GERMAN, it) }
 private fun shortReading(r: SensorReading): String =
     tempText(r.temp) + (r.hum?.let { " · " + humText(it) } ?: "") + (if (r.lowBattery) " · Batterie!" else "")
 
+private val ControlGrey = Color(0xFF5F6368)
+
 private sealed interface IdlePage {
     data object Slides : IdlePage
     data object Weather : IdlePage
@@ -149,11 +155,15 @@ fun IdleScreen(vm: AppViewModel) {
     val rounds = 10_000
     key(n) {
         val pager = rememberPagerState(initialPage = n * (rounds / 2)) { n * rounds }
+        val scope = rememberCoroutineScope()
+        // Auf der Diashow wechselt Wischen die Bilder, nicht die Seite
+        val onSlides = pages[pager.settledPage.mod(n)] == IdlePage.Slides
         Box(Modifier.fillMaxSize().background(Color.Black)) {
-            HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
+            HorizontalPager(state = pager, userScrollEnabled = !onSlides, modifier = Modifier.fillMaxSize()) { page ->
                 when (val p = pages[page.mod(n)]) {
-                    IdlePage.Slides -> SlideshowPage(vm)
-                    IdlePage.Weather -> WeatherPage(vm)
+                    // Antippen: Diashow → Wetter (Seite rechts daneben), Wetter → Diashow (Seite links daneben)
+                    IdlePage.Slides -> SlideshowPage(vm) { scope.launch { pager.animateScrollToPage(page + 1) } }
+                    IdlePage.Weather -> WeatherPage(vm) { scope.launch { pager.animateScrollToPage(page - 1) } }
                     is IdlePage.Camera -> CameraPage(vm, p.cam, active = pager.settledPage == page)
                 }
             }
@@ -165,33 +175,53 @@ fun IdleScreen(vm: AppViewModel) {
                     )
                 }
             }
-            FilledTonalButton(
-                onClick = { vm.wake() },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-            ) {
-                Icon(Icons.Filled.Home, null)
-                Spacer(Modifier.width(8.dp))
-                Text("Steuerung")
-            }
+            // Nur dieser Knopf öffnet die Steuerung
+            Button3D(
+                "Steuerung", Icons.Filled.Home, ControlGrey,
+                Modifier.align(Alignment.BottomEnd).padding(20.dp).height(64.dp).width(210.dp),
+                horizontal = true, fontSize = 22.sp, iconSize = 30.dp,
+            ) { vm.wake() }
             if (vm.autoLocked) LockBanner(vm, Modifier.align(Alignment.TopCenter).padding(16.dp))
         }
     }
 }
 
 @Composable
-private fun SlideshowPage(vm: AppViewModel) {
+private fun SlideshowPage(vm: AppViewModel, onTap: () -> Unit) {
     val images = vm.display.images
     var index by remember { mutableIntStateOf(0) }
-    LaunchedEffect(images) {
-        index = 0
+    // Wird bei jedem Wischen erhöht: startet den Timer für den nächsten Bildwechsel neu
+    var timerReset by remember { mutableIntStateOf(0) }
+    LaunchedEffect(images) { index = 0 }
+    LaunchedEffect(images, timerReset) {
         while (images.size > 1) {
             delay(vm.display.intervalSeconds.coerceAtLeast(3) * 1000L)
             index = (index + 1) % images.size
         }
     }
+    val swipeThreshold = with(LocalDensity.current) { 60.dp.toPx() }
     val now by rememberNow()
 
-    Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) { detectTapGestures { vm.wake() } }) {
+    Box(
+        Modifier.fillMaxSize().background(Color.Black)
+            .pointerInput(Unit) { detectTapGestures { onTap() } }
+            .pointerInput(images) {
+                // Wischen nach links: nächstes Bild, nach rechts: vorheriges Bild
+                var dx = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { dx = 0f },
+                    onDragEnd = {
+                        if (images.size > 1 && kotlin.math.abs(dx) > swipeThreshold) {
+                            index = if (dx < 0) (index + 1) % images.size else (index - 1 + images.size) % images.size
+                            timerReset++
+                        }
+                    },
+                ) { change, amount ->
+                    change.consume()
+                    dx += amount
+                }
+            }
+    ) {
         if (images.isEmpty()) {
             Text(
                 "Keine Bilder ausgewählt.\nEinstellungen → Ruhebildschirm & Wetter → Ordner wählen",
@@ -253,11 +283,11 @@ private fun SlideImage(uri: String) {
 }
 
 @Composable
-private fun WeatherPage(vm: AppViewModel) {
+private fun WeatherPage(vm: AppViewModel, onTap: () -> Unit) {
     val now by rememberNow()
     BoxWithConstraints(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)
-            .pointerInput(Unit) { detectTapGestures { vm.wake() } }
+            .pointerInput(Unit) { detectTapGestures { onTap() } }
     ) {
         val landscape = maxWidth > maxHeight
         val info: @Composable (Modifier) -> Unit = { mod ->
@@ -278,8 +308,8 @@ private fun WeatherPage(vm: AppViewModel) {
             // clipToBounds: die Karte zeichnet bei kleinen Zoomstufen sonst über ihren Bereich hinaus
             Box(mod.clipToBounds()) {
                 WeatherMap(vm.settings, vm.display, Modifier.fillMaxSize())
-                // Fängt Berührungen ab: die Karte bleibt fest, Wischen wechselt die Seite, Tippen öffnet die Steuerung
-                Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { vm.wake() } })
+                // Fängt Berührungen ab: die Karte bleibt fest, Wischen wechselt die Seite, Tippen zeigt die Diashow
+                Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onTap() } })
             }
         }
         // Fester Bereich für Uhr und Temperaturen, die Karte füllt den Rest – unabhängig vom Zoom

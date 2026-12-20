@@ -129,8 +129,8 @@ fun CameraPage(vm: AppViewModel, cam: CameraConfig, active: Boolean) {
     var status by remember(cam.id) { mutableStateOf<String?>("Verbinde …") }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (active) RtspPlayer(cam.rtspUrl(), Modifier.fillMaxSize()) { status = it }
-        // Tippen öffnet die Steuerung, Wischen wechselt die Seite
-        Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { vm.wake() } })
+        // Fängt Berührungen ab (Wischen wechselt die Seite); die Steuerung öffnet nur der Knopf
+        Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } })
         Text(
             cam.name, color = Color.White, fontSize = 20.sp,
             modifier = Modifier.align(Alignment.TopStart).padding(16.dp)
