@@ -299,8 +299,60 @@ class MotionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var listener: MotionListener? = null
     private var holdMs = 60_000L
+    private var pollJob: Job? = null
+    private var cpuLock: PowerManager.WakeLock? = null
+    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
+    private var reachable: Boolean? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    /**
+     * Bei dunklem Display darf weder die CPU schlafen noch das WLAN in den Stromsparmodus gehen,
+     * sonst kommen Bewegungsmeldungen verspätet oder gar nicht an. Das Tablet hängt am Netzteil.
+     */
+    @Suppress("DEPRECATION")
+    private fun holdLocks() {
+        if (cpuLock == null) {
+            cpuLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "rollladen:motion").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+        }
+        if (wifiLock == null) {
+            wifiLock = (applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager)
+                .createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "rollladen:motion").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+        }
+    }
+
+    /**
+     * Zusätzlich zur Live-Verbindung alle 2 s den Bewegungswert abfragen. Das fängt verlorene
+     * Meldungen ab und hält das Display an, solange der Sensor „Bewegung“ meldet – auch wenn er
+     * durchgehend „ja“ meldet und deshalb keine neue Änderung schickt.
+     */
+    private fun startPolling(host: String, sensorId: Int) {
+        pollJob?.cancel()
+        pollJob = scope.launch {
+            val client = ShellyClient(host.trim(), "")
+            while (isActive) {
+                try {
+                    val st = client.call("BTHomeSensor.GetStatus", org.json.JSONObject().put("id", sensorId)) as? org.json.JSONObject
+                    if (reachable == false) ScreenWaker.note("Bewegungsmelder wieder erreichbar")
+                    reachable = true
+                    if (st != null && st.optBoolean("value", false)) onMotion()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (reachable != false) ScreenWaker.note("Bewegungsmelder-Gateway nicht erreichbar: ${e.message ?: ""}")
+                    reachable = false
+                }
+                delay(2_000)
+            }
+        }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIFICATION_ID, notification())
@@ -310,13 +362,16 @@ class MotionService : Service() {
             return START_NOT_STICKY
         }
         holdMs = s.motionOnSeconds * 1000L
+        holdLocks()
         val l = listener ?: MotionListener(scope) { onMotion() }.also { listener = it }
         l.update(s.motionHost, s.motionSensorId, true)
+        startPolling(s.motionHost, s.motionSensorId)
         return START_STICKY
     }
 
     private fun onMotion() {
         lastMotion = java.time.LocalTime.now()
+        if (!ScreenWaker.isScreenOn(this)) ScreenWaker.note("Bewegung erkannt")
         ScreenWaker.wake(this, holdMs)
         // Nachts nach Ablauf der Nachlaufzeit wieder ausschalten, sofern niemand das Display bedient
         val token = ++motionToken
@@ -355,7 +410,10 @@ class MotionService : Service() {
 
     override fun onDestroy() {
         listener?.stop()
+        pollJob?.cancel()
         scope.cancel()
+        runCatching { cpuLock?.release() }
+        runCatching { wifiLock?.release() }
         super.onDestroy()
     }
 }
