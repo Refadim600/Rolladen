@@ -325,7 +325,7 @@ private fun WeatherPage(vm: AppViewModel, onOpenNotes: (() -> Unit)? = null, onT
                 WeatherMap(vm.settings, vm.display, Modifier.fillMaxSize())
                 // Fängt Berührungen ab: die Karte bleibt fest, Wischen wechselt die Seite, Tippen zeigt die Diashow
                 Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onTap() } })
-                if (onOpenNotes != null) NotesHint(vm, onOpenNotes, Modifier.align(Alignment.TopStart).padding(16.dp))
+                if (onOpenNotes != null) NotesHint(vm, onOpenNotes, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 44.dp))
             }
         }
         // Fester Bereich für Uhr und Temperaturen, die Karte füllt den Rest – unabhängig vom Zoom
