@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch/Commit, der nachträglich gebaut und im Archiv abgelegt werden soll (leer = main)"
+        required: false
+        default: ""
 
 permissions:
   contents: write   # zum Veröffentlichen der APK als Release
@@ -16,6 +21,8 @@ jobs:
         working-directory: android
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || github.sha }}
 
       - uses: actions/setup-java@v4
         with:
@@ -44,6 +51,7 @@ jobs:
       # Direkter Download ohne ZIP:
       # https://github.com/<owner>/<repo>/releases/latest/download/Rollladen.apk
       - name: APK als Release veröffentlichen
+        if: github.event_name == 'push' || github.event.inputs.ref == ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -53,3 +61,17 @@ jobs:
             --title "Rollläden – aktueller Build" \
             --notes "Automatisch gebaut aus ${GITHUB_SHA::7}. Rollladen.apk auf dem Android-Gerät öffnen und installieren." \
             --latest
+
+      # Jede Version dauerhaft unter eigenem Namen im Release „archiv“:
+      # https://github.com/<owner>/<repo>/releases/download/archiv/Rollladen-<Version>.apk
+      - name: Version im Archiv ablegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
+          cp ../Rollladen.apk "../Rollladen-$VER.apk"
+          gh release view archiv >/dev/null 2>&1 || gh release create archiv \
+            --target main --title "Archiv aller Versionen" --latest=false \
+            --notes "Jede gebaute Version als eigene Datei Rollladen-<Version>.apk."
+          gh release upload archiv "../Rollladen-$VER.apk" --clobber
+          echo "Abgelegt: Rollladen-$VER.apk"
