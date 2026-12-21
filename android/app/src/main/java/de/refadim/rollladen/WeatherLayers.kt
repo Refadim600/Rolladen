@@ -1,8 +1,5 @@
 package de.refadim.rollladen
 
-const val MAP_MIN_ZOOM = 5
-const val MAP_MAX_ZOOM = 12
-
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -17,6 +14,9 @@ import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.tan
+
+const val MAP_MIN_ZOOM = 5
+const val MAP_MAX_ZOOM = 12
 
 /** Quelle für das Regenradar */
 @kotlinx.serialization.Serializable
