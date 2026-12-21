@@ -41,6 +41,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var needsSwitchSync by mutableStateOf(false); private set
     var cameras by mutableStateOf(listOf<CameraConfig>()); private set
 
+    /** Notizen, neueste zuerst; Handschrift-Bilder im Ordner notes/ */
+    var notes by mutableStateOf(listOf<Note>()); private set
+    private val notesDir = File(app.filesDir, "notes").apply { mkdirs() }
+    private val notesFile = File(app.filesDir, "notes.json")
+
     val status = mutableStateMapOf<String, Result<CoverStatus>>()
     var groupBusy by mutableStateOf(false); private set
     var banner by mutableStateOf<String?>(null)
@@ -103,6 +108,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (cameras.isEmpty()) cameras = (1..2).map { CameraConfig(name = "Kamera $it") }
             save()
         }
+        notes = runCatching { json.decodeFromString(NoteStore.serializer(), notesFile.readText()).notes }.getOrDefault(emptyList())
+        cleanupNotes()
         idle = display.screensaverEnabled
         listener.update(inputModules)
 
@@ -110,6 +117,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { while (true) { refreshLock(); delay(15_000) } }
         viewModelScope.launch { while (true) { delay(5_000); checkIdle() } }
         viewModelScope.launch { while (true) { checkDisplaySchedule(); delay(15_000) } }
+        viewModelScope.launch { while (true) { delay(30 * 60_000L); cleanupNotes() } }
         DisplayAlarm.schedule(app, display)
         MotionService.apply(app, display)
     }
@@ -440,6 +448,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return BluSensors.discover(gw)
     }
 
+    // ---- Notizen ----
+
+    fun noteFile(n: Note) = File(notesDir, n.id + ".png")
+
+    private fun saveNotes() {
+        runCatching { notesFile.writeText(json.encodeToString(NoteStore.serializer(), NoteStore(notes))) }
+    }
+
+    fun addInkNote(bmp: android.graphics.Bitmap) {
+        val n = Note(type = NoteType.INK)
+        runCatching { noteFile(n).outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } }
+        notes = listOf(n) + notes
+        saveNotes()
+    }
+
+    fun addTextNote(text: String, color: Int) {
+        notes = listOf(Note(type = NoteType.TEXT, text = text, color = color)) + notes
+        saveNotes()
+    }
+
+    fun deleteNote(id: String) {
+        notes.find { it.id == id }?.let { noteFile(it).delete() }
+        notes = notes.filterNot { it.id == id }
+        saveNotes()
+    }
+
+    /** Alte Notizen entfernen (Einstellung „Notizen löschen nach … Tagen“) */
+    private fun cleanupNotes() {
+        val days = display.notesKeepDays
+        if (days <= 0) return
+        val limit = System.currentTimeMillis() - days * 24L * 3600_000L
+        val old = notes.filter { it.createdAt < limit }
+        if (old.isEmpty()) return
+        old.forEach { noteFile(it).delete() }
+        notes = notes - old.toSet()
+        saveNotes()
+    }
+
     // ---- Kameras ----
 
     fun addCamera() {
@@ -462,6 +508,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun updateDisplay(d: DisplaySettings) {
         val old = display
         display = d
+        if (old.notesKeepDays != d.notesKeepDays) cleanupNotes()
         if (!d.screensaverEnabled) idle = false
         save()
         DisplayAlarm.schedule(getApplication(), d)

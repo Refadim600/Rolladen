@@ -214,6 +214,10 @@ data class DisplaySettings(
     val showClouds: Boolean = false,
     val cloudLayer: String = "msg_fes:ir108",
     val baseMap: BaseMap = BaseMap.DARK,
+    /** Notizseite im Ruhebildschirm */
+    val notesEnabled: Boolean = true,
+    /** Notizen nach so vielen Tagen löschen; 0 = nie */
+    val notesKeepDays: Int = 7,
     // Display-Zeitplan (Minuten seit Mitternacht)
     val nightEnabled: Boolean = false,
     val offWeekday: Int = 23 * 60,
@@ -228,6 +232,24 @@ data class DisplaySettings(
     /** So lange bleibt das Display nach der letzten Bewegung an */
     val motionOnSeconds: Int = 60,
 )
+
+// ---------- Notizen ----------
+
+@Serializable
+enum class NoteType { INK, TEXT }
+
+@Serializable
+data class Note(
+    val id: String = UUID.randomUUID().toString(),
+    val createdAt: Long = System.currentTimeMillis(),
+    val type: NoteType,
+    /** Textnotiz: Inhalt und Farbe (ARGB); Handschrift: Bild liegt als <id>.png im Notizordner */
+    val text: String = "",
+    val color: Int = 0xFF111111.toInt(),
+)
+
+@Serializable
+data class NoteStore(val notes: List<Note> = emptyList())
 
 // ---------- Kameras (Reolink CX810, RTSP) ----------
 

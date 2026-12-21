@@ -7,6 +7,8 @@ import android.net.Uri
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.Thermostat
+import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -139,6 +142,7 @@ private val ControlGrey = Color(0xFF5F6368)
 private sealed interface IdlePage {
     data object Slides : IdlePage
     data object Weather : IdlePage
+    data object Notes : IdlePage
     data class Camera(val cam: CameraConfig) : IdlePage
 }
 
@@ -149,7 +153,9 @@ private sealed interface IdlePage {
 @Composable
 fun IdleScreen(vm: AppViewModel) {
     val pages: List<IdlePage> = listOf(IdlePage.Slides, IdlePage.Weather) +
+        (if (vm.display.notesEnabled) listOf(IdlePage.Notes) else emptyList()) +
         vm.cameras.filter { it.enabled && it.hasHost }.map { IdlePage.Camera(it) }
+    val notesOffset = pages.indexOf(IdlePage.Notes)
     val n = pages.size
     // Sehr viele virtuelle Seiten, Start in der Mitte: so geht es links- und rechtsherum „endlos“ weiter
     val rounds = 10_000
@@ -162,7 +168,11 @@ fun IdleScreen(vm: AppViewModel) {
             HorizontalPager(state = pager, userScrollEnabled = !onSlides, modifier = Modifier.fillMaxSize()) { page ->
                 when (val p = pages[page.mod(n)]) {
                     // Antippen: Diashow → Wetter (Seite rechts daneben), Wetter → Diashow (Seite links daneben)
-                    IdlePage.Slides -> SlideshowPage(vm) { scope.launch { pager.animateScrollToPage(page + 1) } }
+                    IdlePage.Slides -> SlideshowPage(
+                        vm,
+                        onOpenNotes = if (notesOffset > 0) ({ scope.launch { pager.animateScrollToPage(page + notesOffset) } }) else null,
+                    ) { scope.launch { pager.animateScrollToPage(page + 1) } }
+                    IdlePage.Notes -> NotesPage(vm)
                     IdlePage.Weather -> WeatherPage(vm) { scope.launch { pager.animateScrollToPage(page - 1) } }
                     is IdlePage.Camera -> CameraPage(vm, p.cam, active = pager.settledPage == page)
                 }
@@ -187,7 +197,7 @@ fun IdleScreen(vm: AppViewModel) {
 }
 
 @Composable
-private fun SlideshowPage(vm: AppViewModel, onTap: () -> Unit) {
+private fun SlideshowPage(vm: AppViewModel, onOpenNotes: (() -> Unit)? = null, onTap: () -> Unit) {
     val images = vm.display.images
     var index by remember { mutableIntStateOf(0) }
     // Wird bei jedem Wischen erhöht: startet den Timer für den nächsten Bildwechsel neu
@@ -234,6 +244,22 @@ private fun SlideshowPage(vm: AppViewModel, onTap: () -> Unit) {
                 animationSpec = tween(1_200),
                 label = "Diashow",
             ) { uri -> SlideImage(uri) }
+        }
+        // Hinweis auf Notizen: antippen öffnet die Notizseite
+        if (onOpenNotes != null && vm.notes.isNotEmpty()) {
+            Row(
+                Modifier.align(Alignment.TopStart).padding(20.dp).clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xFFFFF59D)).clickable { onOpenNotes() }
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.StickyNote2, null, tint = Color(0xFF3E2723))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (vm.notes.size == 1) "1 Notiz" else "${vm.notes.size} Notizen",
+                    color = Color(0xFF3E2723), fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                )
+            }
         }
         Column(Modifier.align(Alignment.BottomStart).padding(28.dp)) {
             Text(now.format(clockFormat), color = Color.White, fontSize = 64.sp, fontWeight = FontWeight.Light, style = shadowStyle)

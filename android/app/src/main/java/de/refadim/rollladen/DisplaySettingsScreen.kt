@@ -152,6 +152,23 @@ fun DisplaySettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                     )
 
                     HorizontalDivider()
+                    SectionTitle("Notizen")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Notizseite im Ruhebildschirm anzeigen", Modifier.weight(1f))
+                        Switch(d.notesEnabled, { vm.updateDisplay(vm.display.copy(notesEnabled = it)) })
+                    }
+                    Text("Notizen automatisch löschen nach", style = MaterialTheme.typography.bodyMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(0 to "Nie", 1 to "1 Tag", 3 to "3 Tagen", 7 to "7 Tagen", 14 to "14 Tagen").forEach { (days, label) ->
+                            FilterChip(
+                                selected = d.notesKeepDays == days,
+                                onClick = { vm.updateDisplay(vm.display.copy(notesKeepDays = days)) },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+
+                    HorizontalDivider()
                     SectionTitle("Display-Zeitplan")
                     DisplayScheduleBlock(vm)
 
