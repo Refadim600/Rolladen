@@ -33,6 +33,12 @@ import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.AutoFixNormal
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import android.media.AudioManager
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
@@ -141,7 +147,9 @@ fun NotesPage(vm: AppViewModel) {
                     Text("Sprachnachricht", fontSize = 18.sp, color = Color.White)
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(10.dp))
+            AudioControls(vm)
+            Spacer(Modifier.height(10.dp))
             if (vm.notes.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
@@ -448,7 +456,7 @@ private fun VoiceContent(vm: AppViewModel, n: Note, big: Boolean) {
 private fun VoiceEditor(vm: AppViewModel, onClose: () -> Unit) {
     val id = remember { java.util.UUID.randomUUID().toString() }
     val file = remember { vm.voiceFile(id) }
-    val rec = remember { VoiceRecorder(file) }
+    val rec = remember { VoiceRecorder(file) { vm.display.micGainPercent / 100f } }
     var state by remember { mutableStateOf(0) } // 0 bereit, 1 läuft, 2 fertig
     var elapsed by remember { mutableStateOf(0L) }
     var failed by remember { mutableStateOf(false) }
@@ -509,7 +517,9 @@ private fun VoiceEditor(vm: AppViewModel, onClose: () -> Unit) {
                     Spacer(Modifier.height(12.dp))
                     Text("Mikrofon konnte nicht gestartet werden.", color = Color(0xFFFF8A80), fontSize = 18.sp)
                 }
-                Spacer(Modifier.height(36.dp))
+                Spacer(Modifier.height(28.dp))
+                AudioControls(vm, Modifier.width(900.dp))
+                Spacer(Modifier.height(28.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     OutlinedButton(onClick = { stopRec(); onClose() }, modifier = Modifier.height(56.dp)) {
                         Text("Verwerfen", color = Color.White, fontSize = 18.sp)
@@ -538,5 +548,68 @@ private fun VoiceEditor(vm: AppViewModel, onClose: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+/** Regler für Lautsprecher-Lautstärke (Medien) und Mikrofon-Verstärkung, je mit −/+ */
+@Composable
+fun AudioControls(vm: AppViewModel, modifier: Modifier = Modifier.fillMaxWidth()) {
+    val ctx = LocalContext.current
+    val am = remember { ctx.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager }
+    val maxVol = remember { am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
+    var vol by remember { mutableStateOf(am.getStreamVolume(AudioManager.STREAM_MUSIC)) }
+    // Änderungen über die Lautstärketasten des Tablets übernehmen
+    LaunchedEffect(Unit) {
+        while (true) { delay(1500); vol = am.getStreamVolume(AudioManager.STREAM_MUSIC) }
+    }
+    fun setVol(v: Int) {
+        val c = v.coerceIn(0, maxVol)
+        runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, c, 0) }
+        vol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+    }
+    val gain = vm.display.micGainPercent
+    fun setGain(g: Int) = vm.updateDisplay(vm.display.copy(micGainPercent = g.coerceIn(50, 400)))
+
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+        LevelControl(
+            Modifier.weight(1f), Icons.AutoMirrored.Filled.VolumeUp, "Lautstärke",
+            "${vol * 100 / maxVol} %", vol.toFloat(), 0f..maxVol.toFloat(), maxVol - 1,
+            onMinus = { setVol(vol - 1) }, onPlus = { setVol(vol + 1) },
+        ) { setVol(Math.round(it)) }
+        LevelControl(
+            Modifier.weight(1f), Icons.Filled.Mic, "Mikrofon",
+            "$gain %", gain.toFloat(), 50f..400f, 13,
+            onMinus = { setGain(gain - 25) }, onPlus = { setGain(gain + 25) },
+        ) { setGain((Math.round(it / 25f) * 25)) }
+    }
+}
+
+@Composable
+private fun LevelControl(
+    modifier: Modifier,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    onMinus: () -> Unit,
+    onPlus: () -> Unit,
+    onChange: (Float) -> Unit,
+) {
+    Row(
+        modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xFF3A3A3A)).padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, label, tint = Color.White)
+        Spacer(Modifier.width(6.dp))
+        Text(valueText, color = Color.White, fontSize = 16.sp, modifier = Modifier.width(56.dp))
+        IconButton(onClick = onMinus) { Icon(Icons.Filled.Remove, "$label leiser", tint = Color.White) }
+        Slider(
+            value = value, onValueChange = onChange, valueRange = range, steps = steps.coerceAtLeast(0),
+            modifier = Modifier.weight(1f),
+            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color(0xFF64B5F6)),
+        )
+        IconButton(onClick = onPlus) { Icon(Icons.Filled.Add, "$label lauter", tint = Color.White) }
     }
 }

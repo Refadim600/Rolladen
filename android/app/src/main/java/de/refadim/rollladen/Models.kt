@@ -218,6 +218,8 @@ data class DisplaySettings(
     val notesEnabled: Boolean = true,
     /** Notizen nach so vielen Tagen löschen; 0 = nie */
     val notesKeepDays: Int = 7,
+    /** Verstärkung der Sprachaufnahme in Prozent (50…400) */
+    val micGainPercent: Int = 100,
     // Display-Zeitplan (Minuten seit Mitternacht)
     val nightEnabled: Boolean = false,
     val offWeekday: Int = 23 * 60,

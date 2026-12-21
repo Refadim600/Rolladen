@@ -28,7 +28,7 @@ const val VOICE_RATE = 16000
 const val VOICE_MAX_MS = 120_000L
 
 /** Nimmt 16 kHz Mono als WAV-Datei auf */
-class VoiceRecorder(private val file: File) {
+class VoiceRecorder(private val file: File, private val gain: () -> Float = { 1f }) {
     @Volatile private var running = false
     private var worker: Thread? = null
     var level by mutableStateOf(0f)
@@ -59,8 +59,9 @@ class VoiceRecorder(private val file: File) {
                     val n = rec.read(buf, 0, buf.size)
                     if (n <= 0) continue
                     var peak = 0
+                    val g = gain()
                     for (i in 0 until n) {
-                        val v = buf[i].toInt()
+                        val v = (buf[i] * g).toInt().coerceIn(-32768, 32767)
                         raw[2 * i] = (v and 0xff).toByte()
                         raw[2 * i + 1] = ((v shr 8) and 0xff).toByte()
                         peak = max(peak, abs(v))
