@@ -173,7 +173,10 @@ fun IdleScreen(vm: AppViewModel) {
                         onOpenNotes = if (notesOffset > 0) ({ scope.launch { pager.animateScrollToPage(page + notesOffset) } }) else null,
                     ) { scope.launch { pager.animateScrollToPage(page + 1) } }
                     IdlePage.Notes -> NotesPage(vm)
-                    IdlePage.Weather -> WeatherPage(vm) { scope.launch { pager.animateScrollToPage(page - 1) } }
+                    IdlePage.Weather -> WeatherPage(
+                        vm,
+                        onOpenNotes = if (notesOffset > 0) ({ scope.launch { pager.animateScrollToPage(page + notesOffset - 1) } }) else null,
+                    ) { scope.launch { pager.animateScrollToPage(page - 1) } }
                     is IdlePage.Camera -> CameraPage(vm, p.cam, active = pager.settledPage == page)
                 }
             }
@@ -246,24 +249,7 @@ private fun SlideshowPage(vm: AppViewModel, onOpenNotes: (() -> Unit)? = null, o
             ) { uri -> SlideImage(uri) }
         }
         // Hinweis auf Notizen: antippen öffnet die Notizseite
-        if (onOpenNotes != null && vm.notes.isNotEmpty()) {
-            Row(
-                Modifier.align(Alignment.TopStart).padding(20.dp).clip(RoundedCornerShape(24.dp))
-                    .background(Color(0xFFFFF59D)).clickable { onOpenNotes() }
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Filled.StickyNote2, null, tint = Color(0xFF3E2723))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    (if (vm.notes.size == 1) "1 Notiz" else "${vm.notes.size} Notizen") +
-                        vm.notes.count { it.type == NoteType.VOICE && !it.heard }.let {
-                            when (it) { 0 -> ""; 1 -> " · 1 neue Sprachnachricht"; else -> " · $it neue Sprachnachrichten" }
-                        },
-                    color = Color(0xFF3E2723), fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                )
-            }
-        }
+        if (onOpenNotes != null) NotesHint(vm, onOpenNotes, Modifier.align(Alignment.TopStart).padding(20.dp))
         Column(Modifier.align(Alignment.BottomStart).padding(28.dp)) {
             Text(now.format(clockFormat), color = Color.White, fontSize = 64.sp, fontWeight = FontWeight.Light, style = shadowStyle)
             Text(now.format(dateFormat), color = Color.White, fontSize = 22.sp, style = shadowStyle)
@@ -312,7 +298,7 @@ private fun SlideImage(uri: String) {
 }
 
 @Composable
-private fun WeatherPage(vm: AppViewModel, onTap: () -> Unit) {
+private fun WeatherPage(vm: AppViewModel, onOpenNotes: (() -> Unit)? = null, onTap: () -> Unit) {
     val now by rememberNow()
     BoxWithConstraints(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)
@@ -339,6 +325,7 @@ private fun WeatherPage(vm: AppViewModel, onTap: () -> Unit) {
                 WeatherMap(vm.settings, vm.display, Modifier.fillMaxSize())
                 // Fängt Berührungen ab: die Karte bleibt fest, Wischen wechselt die Seite, Tippen zeigt die Diashow
                 Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onTap() } })
+                if (onOpenNotes != null) NotesHint(vm, onOpenNotes, Modifier.align(Alignment.TopStart).padding(16.dp))
             }
         }
         // Fester Bereich für Uhr und Temperaturen, die Karte füllt den Rest – unabhängig vom Zoom
@@ -527,5 +514,27 @@ private fun tilesOverlay(context: Context, mapView: MapView, src: OnlineTileSour
         setLoadingBackgroundColor(android.graphics.Color.TRANSPARENT)
         setLoadingLineColor(android.graphics.Color.TRANSPARENT)
         if (alpha < 1f) setColorFilter(ColorMatrixColorFilter(ColorMatrix().apply { setScale(1f, 1f, 1f, alpha) }))
+    }
+}
+
+/** Gelbes Schild „n Notizen · m neue Sprachnachrichten“; antippen öffnet die Notizseite */
+@Composable
+private fun NotesHint(vm: AppViewModel, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    if (vm.notes.isEmpty()) return
+    Row(
+        modifier.clip(RoundedCornerShape(24.dp))
+            .background(Color(0xFFFFF59D)).clickable { onOpen() }
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.StickyNote2, null, tint = Color(0xFF3E2723))
+        Spacer(Modifier.width(8.dp))
+        Text(
+            (if (vm.notes.size == 1) "1 Notiz" else "${vm.notes.size} Notizen") +
+                vm.notes.count { it.type == NoteType.VOICE && !it.heard }.let {
+                    when (it) { 0 -> ""; 1 -> " · 1 neue Sprachnachricht"; else -> " · $it neue Sprachnachrichten" }
+                },
+            color = Color(0xFF3E2723), fontSize = 20.sp, fontWeight = FontWeight.Bold,
+        )
     }
 }
