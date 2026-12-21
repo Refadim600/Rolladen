@@ -236,7 +236,7 @@ data class DisplaySettings(
 // ---------- Notizen ----------
 
 @Serializable
-enum class NoteType { INK, TEXT }
+enum class NoteType { INK, TEXT, VOICE }
 
 @Serializable
 data class Note(
@@ -246,6 +246,11 @@ data class Note(
     /** Textnotiz: Inhalt und Farbe (ARGB); Handschrift: Bild liegt als <id>.png im Notizordner */
     val text: String = "",
     val color: Int = 0xFF111111.toInt(),
+    /** Sprachnachricht: Ton liegt als <id>.wav im Notizordner, text = erkannter Text */
+    val durationMs: Long = 0,
+    val heard: Boolean = true,
+    val transcribing: Boolean = false,
+    val info: String = "",
 )
 
 @Serializable

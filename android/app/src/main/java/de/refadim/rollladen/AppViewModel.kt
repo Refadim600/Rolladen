@@ -109,6 +109,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             save()
         }
         notes = runCatching { json.decodeFromString(NoteStore.serializer(), notesFile.readText()).notes }.getOrDefault(emptyList())
+            .map { if (it.transcribing) it.copy(transcribing = false, info = "Texterkennung abgebrochen") else it }
         cleanupNotes()
         idle = display.screensaverEnabled
         listener.update(inputModules)
@@ -451,6 +452,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Notizen ----
 
     fun noteFile(n: Note) = File(notesDir, n.id + ".png")
+    fun voiceFile(id: String) = File(notesDir, "$id.wav")
+
+    private fun deleteNoteFiles(n: Note) {
+        noteFile(n).delete()
+        voiceFile(n.id).delete()
+    }
+
+    private fun changeNote(id: String, f: (Note) -> Note) {
+        notes = notes.map { if (it.id == id) f(it) else it }
+        saveNotes()
+    }
+
+    /** Neue Sprachnachricht übernehmen (Datei liegt schon unter voiceFile(id)) und Text erkennen lassen */
+    fun addVoiceNote(id: String, durationMs: Long) {
+        notes = listOf(Note(id = id, type = NoteType.VOICE, durationMs = durationMs, heard = false, transcribing = true)) + notes
+        saveNotes()
+        transcribe(id)
+    }
+
+    fun transcribe(id: String) {
+        changeNote(id) { it.copy(transcribing = true, info = "") }
+        VoiceTranscriber.transcribe(getApplication(), voiceFile(id)) { text, error ->
+            changeNote(id) { it.copy(text = text, transcribing = false, info = error ?: "") }
+        }
+    }
+
+    fun markHeard(id: String) {
+        if (notes.any { it.id == id && !it.heard }) changeNote(id) { it.copy(heard = true) }
+    }
 
     private fun saveNotes() {
         runCatching { notesFile.writeText(json.encodeToString(NoteStore.serializer(), NoteStore(notes))) }
@@ -469,7 +499,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteNote(id: String) {
-        notes.find { it.id == id }?.let { noteFile(it).delete() }
+        if (VoicePlayer.playingId == id) VoicePlayer.stop()
+        notes.find { it.id == id }?.let { deleteNoteFiles(it) }
         notes = notes.filterNot { it.id == id }
         saveNotes()
     }
@@ -481,7 +512,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val limit = System.currentTimeMillis() - days * 24L * 3600_000L
         val old = notes.filter { it.createdAt < limit }
         if (old.isEmpty()) return
-        old.forEach { noteFile(it).delete() }
+        old.forEach { deleteNoteFiles(it) }
         notes = notes - old.toSet()
         saveNotes()
     }

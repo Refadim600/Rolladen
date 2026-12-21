@@ -32,6 +32,19 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.AutoFixNormal
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.delay
 import androidx.compose.material3.Button
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
@@ -95,6 +108,16 @@ private data class InkStroke(val points: List<Offset>, val color: Color, val wid
 fun NotesPage(vm: AppViewModel) {
     var editor by remember { mutableStateOf<NoteType?>(null) }
     var shown by remember { mutableStateOf<Note?>(null) }
+    var recording by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) recording = true
+    }
+    fun startVoice() {
+        VoicePlayer.stop()
+        if (ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) recording = true
+        else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+    }
 
     Box(Modifier.fillMaxSize().background(Color(0xFF2B2B2B))) {
         Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = 20.dp)) {
@@ -111,12 +134,18 @@ fun NotesPage(vm: AppViewModel) {
                     Spacer(Modifier.width(8.dp))
                     Text("Text", fontSize = 18.sp, color = Color.White)
                 }
+                Spacer(Modifier.width(12.dp))
+                OutlinedButton(onClick = { startVoice() }, modifier = Modifier.height(52.dp)) {
+                    Icon(Icons.Filled.Mic, null, tint = Color.White)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Sprachnachricht", fontSize = 18.sp, color = Color.White)
+                }
             }
             Spacer(Modifier.height(16.dp))
             if (vm.notes.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        "Keine Notizen.\n„Neue Notiz“ zum Schreiben mit Finger oder Eingabestift,\n„Text“ für die Bildschirmtastatur.",
+                        "Keine Notizen.\n„Neue Notiz“ zum Schreiben mit Finger oder Eingabestift,\n„Text“ für die Bildschirmtastatur,\n„Sprachnachricht“ zum Aufsprechen.",
                         color = Color.White.copy(alpha = 0.7f), fontSize = 18.sp, textAlign = TextAlign.Center,
                     )
                 }
@@ -144,7 +173,9 @@ fun NotesPage(vm: AppViewModel) {
             editor = null
         }
     }
-    shown?.let { n ->
+    if (recording) VoiceEditor(vm, onClose = { recording = false })
+    // immer die aktuelle Fassung zeigen (Texterkennung läuft evtl. noch)
+    shown?.let { s0 -> vm.notes.find { it.id == s0.id } }?.let { n ->
         NoteViewer(vm, n, onClose = { shown = null }) {
             vm.deleteNote(n.id)
             shown = null
@@ -155,7 +186,9 @@ fun NotesPage(vm: AppViewModel) {
 @Composable
 private fun NoteContent(vm: AppViewModel, n: Note, big: Boolean, modifier: Modifier = Modifier) {
     Box(modifier.background(Color(0xFFFFFDE7)), contentAlignment = Alignment.Center) {
-        if (n.type == NoteType.INK) {
+        if (n.type == NoteType.VOICE) {
+            VoiceContent(vm, n, big)
+        } else if (n.type == NoteType.INK) {
             AsyncImage(
                 model = vm.noteFile(n), contentDescription = "Notiz", contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
@@ -348,6 +381,161 @@ private fun TextEditor(onActivity: () -> Unit, onCancel: () -> Unit, onSave: (St
                     textStyle = MaterialTheme.typography.headlineMedium.copy(color = color),
                     modifier = Modifier.fillMaxWidth().height(260.dp).background(Color(0xFFFFFDE7), RoundedCornerShape(8.dp)),
                 )
+            }
+        }
+    }
+}
+
+private fun durationText(ms: Long): String {
+    val s = (ms + 500) / 1000
+    return "%d:%02d".format(s / 60, s % 60)
+}
+
+/** Inhalt einer Sprachnachricht: Abspielknopf, Länge, erkannter Text */
+@Composable
+private fun VoiceContent(vm: AppViewModel, n: Note, big: Boolean) {
+    val playing = VoicePlayer.playingId == n.id
+    val dark = Color(0xFF3E2723)
+    Column(
+        Modifier.fillMaxSize().padding(if (big) 28.dp else 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(if (big) 88.dp else 56.dp).clip(CircleShape)
+                    .background(if (playing) Color(0xFFC62828) else Color(0xFF1565C0))
+                    .clickable { VoicePlayer.toggle(n.id, vm.voiceFile(n.id)) { vm.markHeard(n.id) } },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (playing) Icons.Filled.Stop else Icons.Filled.PlayArrow, if (playing) "Stopp" else "Abspielen",
+                    tint = Color.White, modifier = Modifier.size(if (big) 56.dp else 36.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Icon(Icons.Filled.Mic, null, tint = dark)
+            Text(durationText(n.durationMs), color = dark, fontSize = if (big) 28.sp else 20.sp, fontWeight = FontWeight.Bold)
+            if (!n.heard) {
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "NEU", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFFC62828)).padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(if (big) 20.dp else 8.dp))
+        when {
+            n.transcribing -> Text("Text wird erkannt …", color = dark.copy(alpha = 0.6f), fontStyle = FontStyle.Italic, fontSize = if (big) 24.sp else 16.sp)
+            n.text.isNotBlank() -> Text(
+                n.text, color = Color(0xFF111111), fontSize = if (big) 32.sp else 18.sp, textAlign = TextAlign.Center,
+                overflow = TextOverflow.Ellipsis, maxLines = if (big) 12 else 4,
+            )
+            else -> Text(n.info.ifBlank { "Kein Text erkannt" }, color = dark.copy(alpha = 0.6f), fontStyle = FontStyle.Italic, fontSize = if (big) 20.sp else 14.sp, textAlign = TextAlign.Center)
+        }
+        if (big && !n.transcribing) {
+            Spacer(Modifier.height(16.dp))
+            TextButton(onClick = { vm.transcribe(n.id) }) {
+                Icon(Icons.Filled.Refresh, null)
+                Spacer(Modifier.width(6.dp))
+                Text("Text erneut erkennen")
+            }
+        }
+    }
+}
+
+/** Aufnahme: antippen startet, nochmal antippen beendet (höchstens 2 Minuten) */
+@Composable
+private fun VoiceEditor(vm: AppViewModel, onClose: () -> Unit) {
+    val id = remember { java.util.UUID.randomUUID().toString() }
+    val file = remember { vm.voiceFile(id) }
+    val rec = remember { VoiceRecorder(file) }
+    var state by remember { mutableStateOf(0) } // 0 bereit, 1 läuft, 2 fertig
+    var elapsed by remember { mutableStateOf(0L) }
+    var failed by remember { mutableStateOf(false) }
+    var saved by remember { mutableStateOf(false) }
+
+    fun stopRec() { if (state == 1) { rec.stop(); state = 2 } }
+
+    LaunchedEffect(state) {
+        while (state == 1) {
+            elapsed = System.currentTimeMillis() - rec.startedAt
+            vm.touch()
+            if (elapsed >= VOICE_MAX_MS) stopRec()
+            delay(200)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            rec.stop()
+            if (VoicePlayer.playingId == id) VoicePlayer.stop()
+            if (!saved) file.delete()
+        }
+    }
+
+    Dialog(onDismissRequest = {}, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, dismissOnBackPress = false)) {
+        Surface(Modifier.fillMaxSize(), color = Color(0xFF2B2B2B)) {
+            Column(
+                Modifier.fillMaxSize().padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    when (state) { 0 -> "Zum Aufnehmen antippen"; 1 -> "Aufnahme läuft – zum Beenden antippen"; else -> "Aufnahme fertig" },
+                    color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(28.dp))
+                Box(
+                    Modifier.size(160.dp).clip(CircleShape)
+                        .background(if (state == 1) Color(0xFFC62828) else Color(0xFF555555))
+                        .border(4.dp, Color.White, CircleShape)
+                        .clickable {
+                            when (state) {
+                                0 -> { failed = !rec.start(); if (!failed) state = 1 }
+                                1 -> stopRec()
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(if (state == 1) Icons.Filled.Stop else Icons.Filled.Mic, null, tint = Color.White, modifier = Modifier.size(80.dp))
+                }
+                Spacer(Modifier.height(24.dp))
+                val shownMs = if (state == 2) rec.durationMs else elapsed
+                Text("${durationText(shownMs)} / ${durationText(VOICE_MAX_MS)}", color = Color.White, fontSize = 24.sp)
+                if (state == 1) {
+                    Spacer(Modifier.height(12.dp))
+                    LinearProgressIndicator(progress = { (rec.level * 3f).coerceIn(0f, 1f) }, modifier = Modifier.width(320.dp).height(10.dp))
+                }
+                if (failed) {
+                    Spacer(Modifier.height(12.dp))
+                    Text("Mikrofon konnte nicht gestartet werden.", color = Color(0xFFFF8A80), fontSize = 18.sp)
+                }
+                Spacer(Modifier.height(36.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    OutlinedButton(onClick = { stopRec(); onClose() }, modifier = Modifier.height(56.dp)) {
+                        Text("Verwerfen", color = Color.White, fontSize = 18.sp)
+                    }
+                    if (state == 2) {
+                        OutlinedButton(onClick = { VoicePlayer.toggle(id, file) }, modifier = Modifier.height(56.dp)) {
+                            val p = VoicePlayer.playingId == id
+                            Icon(if (p) Icons.Filled.Stop else Icons.Filled.PlayArrow, null, tint = Color.White)
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (p) "Stopp" else "Anhören", color = Color.White, fontSize = 18.sp)
+                        }
+                        OutlinedButton(onClick = { VoicePlayer.stop(); elapsed = 0; state = 0 }, modifier = Modifier.height(56.dp)) {
+                            Text("Neu aufnehmen", color = Color.White, fontSize = 18.sp)
+                        }
+                        Button(
+                            onClick = {
+                                VoicePlayer.stop()
+                                saved = true
+                                vm.addVoiceNote(id, rec.durationMs)
+                                onClose()
+                            },
+                            enabled = rec.durationMs > 500,
+                            modifier = Modifier.height(56.dp),
+                        ) { Text("Speichern", fontSize = 18.sp) }
+                    }
+                }
             }
         }
     }

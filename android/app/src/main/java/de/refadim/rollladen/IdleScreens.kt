@@ -256,7 +256,10 @@ private fun SlideshowPage(vm: AppViewModel, onOpenNotes: (() -> Unit)? = null, o
                 Icon(Icons.Filled.StickyNote2, null, tint = Color(0xFF3E2723))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    if (vm.notes.size == 1) "1 Notiz" else "${vm.notes.size} Notizen",
+                    (if (vm.notes.size == 1) "1 Notiz" else "${vm.notes.size} Notizen") +
+                        vm.notes.count { it.type == NoteType.VOICE && !it.heard }.let {
+                            when (it) { 0 -> ""; 1 -> " · 1 neue Sprachnachricht"; else -> " · $it neue Sprachnachrichten" }
+                        },
                     color = Color(0xFF3E2723), fontSize = 20.sp, fontWeight = FontWeight.Bold,
                 )
             }
