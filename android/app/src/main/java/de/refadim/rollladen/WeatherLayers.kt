@@ -1,5 +1,8 @@
 package de.refadim.rollladen
 
+const val MAP_MIN_ZOOM = 5
+const val MAP_MAX_ZOOM = 12
+
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject

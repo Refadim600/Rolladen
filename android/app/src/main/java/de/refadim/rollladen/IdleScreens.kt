@@ -1,5 +1,17 @@
 package de.refadim.rollladen
 
+import androidx.compose.material3.IconButton
+
+import androidx.compose.material.icons.filled.Remove
+
+import androidx.compose.material.icons.filled.Add
+
+import androidx.compose.foundation.gestures.calculateZoom
+
+import androidx.compose.foundation.gestures.awaitFirstDown
+
+import androidx.compose.foundation.gestures.awaitEachGesture
+
 import android.content.Context
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
@@ -324,7 +336,27 @@ private fun WeatherPage(vm: AppViewModel, onOpenNotes: (() -> Unit)? = null, onT
             Box(mod.clipToBounds()) {
                 WeatherMap(vm.settings, vm.display, Modifier.fillMaxSize())
                 // Fängt Berührungen ab: die Karte bleibt fest, Wischen wechselt die Seite, Tippen zeigt die Diashow
-                Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onTap() } })
+                // Zwei Finger zusammen-/auseinanderziehen zoomt; ein Finger wischt wie bisher
+                Box(
+                    Modifier.fillMaxSize()
+                        .pointerInput(Unit) { detectTapGestures { onTap() } }
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                var acc = 1f
+                                do {
+                                    val ev = awaitPointerEvent()
+                                    if (ev.changes.count { it.pressed } >= 2) {
+                                        acc *= ev.calculateZoom()
+                                        ev.changes.forEach { it.consume() }
+                                        if (acc > 1.35f) { vm.zoomMap(+1); acc = 1f }
+                                        if (acc < 0.74f) { vm.zoomMap(-1); acc = 1f }
+                                    }
+                                } while (ev.changes.any { it.pressed })
+                            }
+                        }
+                )
+                MapZoomButtons(vm, Modifier.align(Alignment.TopEnd).padding(12.dp))
                 if (onOpenNotes != null) NotesHint(vm, onOpenNotes, Modifier.align(Alignment.TopStart).padding(16.dp))
             }
         }
@@ -536,5 +568,24 @@ private fun NotesHint(vm: AppViewModel, onOpen: () -> Unit, modifier: Modifier =
                 },
             color = Color(0xFF3E2723), fontSize = 20.sp, fontWeight = FontWeight.Bold,
         )
+    }
+}
+
+/** Tasten +/− zum Zoomen der Wetterkarte; Regen und Wolken zoomen mit */
+@Composable
+private fun MapZoomButtons(vm: AppViewModel, modifier: Modifier = Modifier) {
+    val z = vm.display.mapZoom
+    val max = vm.maxMapZoom()
+    Column(
+        modifier.clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.55f)),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        IconButton(onClick = { vm.zoomMap(+1) }, enabled = z < max, modifier = Modifier.size(56.dp)) {
+            Icon(Icons.Filled.Add, "Vergrößern", tint = if (z < max) Color.White else Color.Gray, modifier = Modifier.size(32.dp))
+        }
+        Box(Modifier.width(40.dp).height(1.dp).background(Color.White.copy(alpha = 0.4f)))
+        IconButton(onClick = { vm.zoomMap(-1) }, enabled = z > MAP_MIN_ZOOM, modifier = Modifier.size(56.dp)) {
+            Icon(Icons.Filled.Remove, "Verkleinern", tint = if (z > MAP_MIN_ZOOM) Color.White else Color.Gray, modifier = Modifier.size(32.dp))
+        }
     }
 }

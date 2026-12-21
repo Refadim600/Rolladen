@@ -449,6 +449,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return BluSensors.discover(gw)
     }
 
+    // ---- Wetterkarte ----
+
+    fun maxMapZoom() = if (display.radarSource == RadarSource.RAINVIEWER) WeatherSources.RAINVIEWER_MAX_ZOOM else MAP_MAX_ZOOM
+
+    fun zoomMap(delta: Int) {
+        touch()
+        val z = (display.mapZoom + delta).coerceIn(MAP_MIN_ZOOM, maxMapZoom())
+        if (z != display.mapZoom) updateDisplay(display.copy(mapZoom = z))
+    }
+
     // ---- Notizen ----
 
     fun noteFile(n: Note) = File(notesDir, n.id + ".png")

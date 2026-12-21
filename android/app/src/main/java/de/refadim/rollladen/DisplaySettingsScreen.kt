@@ -343,7 +343,7 @@ private fun WeatherSettingsBlock(vm: AppViewModel) {
             }
         }
 
-        Text("Kartenausschnitt (Zoomstufe)", style = MaterialTheme.typography.bodyMedium)
+        Text("Kartenausschnitt (Zoomstufe ${d.mapZoom}; auf der Karte auch mit +/− oder zwei Fingern)", style = MaterialTheme.typography.bodyMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(6 to "Deutschland", 7 to "Region", 8 to "Umgebung", 9 to "Nah", 10 to "Sehr nah").forEach { (z, label) ->
                 FilterChip(selected = d.mapZoom == z, onClick = { vm.updateDisplay(vm.display.copy(mapZoom = z)) },
