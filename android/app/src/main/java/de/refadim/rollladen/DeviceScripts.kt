@@ -168,12 +168,12 @@ Shelly.addEventHandler(function (ev) {
     if (holdTimer[n] !== null) Timer.clear(holdTimer[n]);
     holdTimer[n] = Timer.set(HOLD_MS, false, function () {
       holdTimer[n] = null;
-      let st = Shelly.getComponentStatus("input:" + JSON.stringify(n));
-      if (st && st.state === true) {
-        print("Taste gehalten - Automatik gesperrt");
-        lockAll();
-      }
+      print("Taste gehalten - Automatik gesperrt");
+      lockAll();
     });
+  } else if (info.event === "long_push") {
+    // Rueckfall: der i4 meldet langes Druecken auch selbst
+    if (CFG.b[n] !== "") lockAll();
   } else if (info.event === "btn_up") {
     if (holdTimer[n] !== null) {
       Timer.clear(holdTimer[n]);
