@@ -81,7 +81,7 @@ fun InputsScreen(vm: AppViewModel, onEdit: (String) -> Unit, onBack: () -> Unit)
                     "Jeder Eingang wird einem Rollladen und einer Richtung zugeordnet. Beim Übertragen " +
                         "(Wochenplan → „Wochenplan & Taster auf Shellys übertragen“) bekommt jedes Modul ein Skript: " +
                         "Ein Tastendruck schickt den Befehl per WLAN direkt an den 2PM – Auf/Ab fährt, ein weiterer " +
-                        "Druck während der Fahrt stoppt – und sperrt die Automatik aller Rollläden.",
+                        "Druck während der Fahrt stoppt. Wird eine Taste länger als 1 Sekunde gedrückt, sperrt das zusätzlich die Automatik aller Rollläden.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

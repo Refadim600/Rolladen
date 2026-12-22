@@ -248,9 +248,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val target = if (b != null && s != null) "${s.name} ${b.dir.label}" else "nicht belegt"
         presses = (listOf(InputPress(m.name, input + 1, target, LocalTime.now())) + presses).take(20)
         if (s != null) {
-            autoLocked = true
+            // Gesperrt wird nur bei langem Druck (> 1 s, entscheidet das Skript auf dem i4) – daher Sperre nachlesen
             viewModelScope.launch {
-                delay(3_000)
+                delay(2_500)
                 refreshLock()
                 refresh(s)
             }

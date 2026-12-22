@@ -14,7 +14,8 @@ import org.json.JSONObject
  *  - http://<2pm>/script/<id>/api?unlock      → Sperre aufheben
  *
  * i4 DC (rl_taster):
- *  - Bei btn_down an Eingang n: Tasterbefehl an den zugeordneten 2PM, danach Sperre an alle 2PM.
+ *  - Bei btn_down an Eingang n: Tasterbefehl an den zugeordneten 2PM.
+ *  - Bleibt die Taste länger als 1 s gedrückt: zusätzlich Sperre an alle 2PM.
  */
 object DeviceScripts {
     const val COVER_SCRIPT = "rl_auto"
@@ -143,18 +144,42 @@ function queued(u) {
   return false;
 }
 
-Shelly.addEventHandler(function (ev) {
-  let info = ev.info;
-  if (!info || info.event !== "btn_down") return;
-  let n = info.id;
-  if (n === undefined || n < 0 || n >= CFG.b.length) return;
-  let u = CFG.b[n];
-  if (u === "") return;
-  prio.push(u);
+let holdTimer = [null, null, null, null];
+let HOLD_MS = 1000;
+
+function lockAll() {
   for (let i = 0; i < CFG.l.length; i++) {
     if (!queued(CFG.l[i])) queue.push(CFG.l[i]);
   }
   pump();
+}
+
+// Kurzer Druck: nur fahren/stoppen. Laenger als 1 s gedrueckt: zusaetzlich Automatik sperren.
+Shelly.addEventHandler(function (ev) {
+  let info = ev.info;
+  if (!info) return;
+  let n = info.id;
+  if (n === undefined || n < 0 || n >= CFG.b.length) return;
+  if (info.event === "btn_down") {
+    let u = CFG.b[n];
+    if (u === "") return;
+    prio.push(u);
+    pump();
+    if (holdTimer[n] !== null) Timer.clear(holdTimer[n]);
+    holdTimer[n] = Timer.set(HOLD_MS, false, function () {
+      holdTimer[n] = null;
+      let st = Shelly.getComponentStatus("input:" + JSON.stringify(n));
+      if (st && st.state === true) {
+        print("Taste gehalten - Automatik gesperrt");
+        lockAll();
+      }
+    });
+  } else if (info.event === "btn_up") {
+    if (holdTimer[n] !== null) {
+      Timer.clear(holdTimer[n]);
+      holdTimer[n] = null;
+    }
+  }
 });
 """.trimStart()
 }
