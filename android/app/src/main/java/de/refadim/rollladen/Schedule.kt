@@ -85,12 +85,13 @@ object ScheduleSync {
         rules: List<ScheduleRule>,
         settings: AppSettings,
         modules: List<InputModule>,
+        actors: List<SwitchActor>,
     ): List<SyncResult> = coroutineScope {
         val covers = shutters.map { s -> async { syncShutter(s, ScheduleBuilder.rulesFor(s, rules), settings) } }.awaitAll()
         val endpoints = shutters.zip(covers).mapNotNull { (s, r) ->
             r.second?.let { sid -> s.id to "http://${s.host.trim()}/script/$sid/api" }
         }.toMap()
-        val inputs = modules.map { m -> async { syncModule(m, shutters, endpoints) } }.awaitAll()
+        val inputs = modules.map { m -> async { syncModule(m, shutters, actors, endpoints) } }.awaitAll()
         covers.map { it.first } + inputs
     }
 
@@ -118,27 +119,45 @@ object ScheduleSync {
         }
     }
 
-    private suspend fun syncModule(m: InputModule, shutters: List<Shutter>, endpoints: Map<String, String>): SyncResult {
+    private suspend fun syncModule(
+        m: InputModule, shutters: List<Shutter>, actors: List<SwitchActor>, endpoints: Map<String, String>,
+    ): SyncResult {
         val name = "${m.name} (Taster)"
-        val used = m.inputs.count { it.shutterId != null }
+        val used = m.inputs.count { it.assigned }
         if (!m.hasHost) {
             return SyncResult(name, 0, if (used == 0) null else "Keine IP-Adresse eingetragen", used == 0)
         }
         val missing = m.inputs.mapNotNull { b -> b.shutterId?.takeIf { it !in endpoints } }
             .mapNotNull { id -> shutters.find { it.id == id }?.name }.distinct()
+        val timed = m.inputs.mapNotNull { b -> b.actorId?.let { id -> actors.find { it.id == id } } }
+        val noHost = timed.filter { !it.hasHost }.map { it.name }
+        val withPw = timed.filter { it.password.isNotEmpty() }.map { it.name }
         val buttonUrls = (0 until 4).map { i ->
             val b = m.inputs.getOrNull(i)
+            val a = b?.actorId?.let { id -> actors.find { it.id == id } }
             val base = b?.shutterId?.let { endpoints[it] }
-            if (b == null || base == null) "" else base + "?" + (if (b.dir == ButtonDir.UP) "up" else "down")
+            when {
+                b == null -> ""
+                a != null -> if (!a.hasHost) "" else
+                    "http://${a.host.trim()}/rpc/Switch.Set?id=${a.switchId}&on=true&toggle_after=${b.seconds.coerceIn(1, 86400)}"
+                base != null -> base + "?" + (if (b.dir == ButtonDir.UP) "up" else "down")
+                else -> ""
+            }
         }
+        val lockOnHold = (0 until 4).map { i -> m.inputs.getOrNull(i)?.let { it.shutterId != null && it.actorId == null } ?: false }
         val lockUrls = endpoints.values.map { "$it?lock" }
         return try {
             val client = m.client()
             buttonUrls.forEachIndexed { i, u -> if (u.isNotEmpty()) client.setInputButton(i) }
-            client.installScript(DeviceScripts.INPUT_SCRIPT, DeviceScripts.input(buttonUrls, lockUrls))
+            client.installScript(DeviceScripts.INPUT_SCRIPT, DeviceScripts.input(buttonUrls, lockUrls, lockOnHold))
             val active = buttonUrls.count { it.isNotEmpty() }
-            val note = if (missing.isEmpty()) "Taster-Skript installiert ($active Eingänge belegt)"
-            else "Taster-Skript installiert, aber ohne: ${missing.joinToString()} (Rollladen nicht erreichbar)"
+            val hints = buildList {
+                if (missing.isNotEmpty()) add("ohne: ${missing.joinToString()} (Rollladen nicht erreichbar)")
+                if (noHost.isNotEmpty()) add("ohne: ${noHost.joinToString()} (keine IP-Adresse)")
+                if (withPw.isNotEmpty()) add("Achtung: ${withPw.joinToString()} hat ein Passwort – dann lehnt der Schalter den Taster ab")
+            }
+            val note = "Taster-Skript installiert ($active Eingänge belegt)" +
+                if (hints.isEmpty()) "" else ", " + hints.joinToString("; ")
             SyncResult(name, active, null, note = note)
         } catch (e: Exception) {
             SyncResult(name, used, e.message ?: "Unbekannter Fehler")
@@ -147,38 +166,46 @@ object ScheduleSync {
 }
 
 object SwitchSync {
+    /** Mehrere Schalter auf einem Gerät (2PM im Schaltermodus, Kanal 1 und 2) werden gemeinsam übertragen. */
     suspend fun run(actors: List<SwitchActor>, rules: List<SwitchRule>, settings: AppSettings): List<SyncResult> =
         coroutineScope {
-            actors.map { a ->
-                async { syncOne(a, rules.filter { it.enabled && it.weekdays.isNotEmpty() && a.id in it.actorIds }, settings) }
-            }.awaitAll()
+            fun rulesOf(a: SwitchActor) = rules.filter { it.enabled && it.weekdays.isNotEmpty() && a.id in it.actorIds }
+            val noHost = actors.filter { !it.hasHost }.map { a ->
+                val jobs = jobsOf(rulesOf(a))
+                SyncResult(a.name, 0, if (jobs == 0) null else "Keine IP-Adresse eingetragen", jobs == 0)
+            }
+            val groups = actors.filter { it.hasHost }.groupBy { it.host.trim().lowercase() }.values
+            noHost + groups.map { g -> async { syncHost(g.map { it to rulesOf(it) }, settings) } }.awaitAll().flatten()
         }
+
+    private fun jobsOf(rules: List<SwitchRule>) = rules.count() + rules.count { it.hasEnd }
 
     private fun switchCall(id: Int, on: Boolean): JSONObject =
         JSONObject().put("method", "Switch.Set").put("params", JSONObject().put("id", id).put("on", on))
 
-    private suspend fun syncOne(a: SwitchActor, rules: List<SwitchRule>, settings: AppSettings): SyncResult {
-        val jobs: Int = rules.count() + rules.count { it.hasEnd }
-        if (!a.hasHost) return SyncResult(a.name, 0, if (jobs == 0) null else "Keine IP-Adresse eingetragen", jobs == 0)
-        if (jobs > ScheduleBuilder.MAX_JOBS) {
-            return SyncResult(a.name, jobs, "Zu viele Zeitpunkte (max. ${ScheduleBuilder.MAX_JOBS} pro Gerät)")
+    private suspend fun syncHost(group: List<Pair<SwitchActor, List<SwitchRule>>>, settings: AppSettings): List<SyncResult> {
+        val total = group.sumOf { jobsOf(it.second) }
+        if (total > ScheduleBuilder.MAX_JOBS) {
+            return group.map { (a, r) -> SyncResult(a.name, jobsOf(r), "Zu viele Zeitpunkte (max. ${ScheduleBuilder.MAX_JOBS} pro Gerät)") }
         }
-        val client = a.client()
+        val client = group.first().first.client()
         return try {
             client.pushLocation(settings)
             client.deleteAllSchedules()
-            for (r in rules) {
-                client.createSchedule(ScheduleBuilder.timespec(r.start, r.weekdays), JSONArray().put(switchCall(a.switchId, true)))
-                if (r.hasEnd) {
-                    client.createSchedule(
-                        ScheduleBuilder.timespec(r.end, ScheduleBuilder.endDays(r)),
-                        JSONArray().put(switchCall(a.switchId, false)),
-                    )
+            for ((a, rules) in group) {
+                for (r in rules) {
+                    client.createSchedule(ScheduleBuilder.timespec(r.start, r.weekdays), JSONArray().put(switchCall(a.switchId, true)))
+                    if (r.hasEnd) {
+                        client.createSchedule(
+                            ScheduleBuilder.timespec(r.end, ScheduleBuilder.endDays(r)),
+                            JSONArray().put(switchCall(a.switchId, false)),
+                        )
+                    }
                 }
             }
-            SyncResult(a.name, jobs, null)
+            group.map { (a, r) -> SyncResult(a.name, jobsOf(r), null) }
         } catch (e: Exception) {
-            SyncResult(a.name, jobs, e.message ?: "Unbekannter Fehler")
+            group.map { (a, r) -> SyncResult(a.name, jobsOf(r), e.message ?: "Unbekannter Fehler") }
         }
     }
 }

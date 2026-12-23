@@ -108,12 +108,19 @@ val ScheduleRule.actionText: String
 @Serializable
 enum class ButtonDir(val label: String) { UP("Auf"), DOWN("Ab") }
 
-/** Belegung eines Eingangs: welcher Rollladen, welche Richtung. shutterId = null → nicht belegt. */
+/**
+ * Belegung eines Eingangs: entweder Rollladen + Richtung (shutterId) oder
+ * Schalter mit Zeitbegrenzung (actorId + seconds, z. B. Badlüfter). Beides null → nicht belegt.
+ */
 @Serializable
 data class InputBinding(
     val shutterId: String? = null,
     val dir: ButtonDir = ButtonDir.UP,
-)
+    val actorId: String? = null,
+    val seconds: Int = 30,
+) {
+    val assigned: Boolean get() = shutterId != null || actorId != null
+}
 
 @Serializable
 data class InputModule(
@@ -124,6 +131,17 @@ data class InputModule(
     val inputs: List<InputBinding> = List(4) { InputBinding() },
 ) {
     val hasHost: Boolean get() = host.isNotBlank()
+}
+
+/** 30 → „30 s“, 120 → „2 min“, 150 → „2 min 30 s“ */
+fun durationLabel(seconds: Int): String {
+    val m = seconds / 60
+    val s = seconds % 60
+    return when {
+        m == 0 -> "$s s"
+        s == 0 -> "$m min"
+        else -> "$m min $s s"
+    }
 }
 
 fun InputModule.client() = ShellyClient(host.trim(), password)

@@ -57,7 +57,8 @@ import java.time.format.DateTimeFormatter
 private val pressTime = DateTimeFormatter.ofPattern("HH:mm:ss")
 
 private fun AppViewModel.bindingText(b: InputBinding): String =
-    b.shutterId?.let { id -> shutter(id)?.let { "${it.name} ${b.dir.label}" } } ?: "–"
+    b.actorId?.let { id -> actor(id)?.let { "${it.name} ${durationLabel(b.seconds)}" } }
+        ?: b.shutterId?.let { id -> shutter(id)?.let { "${it.name} ${b.dir.label}" } } ?: "–"
 
 /** Übersicht der Taster-Module (Shelly Plus i4 DC) und der letzten Tastendrücke */
 @Composable
@@ -81,7 +82,8 @@ fun InputsScreen(vm: AppViewModel, onEdit: (String) -> Unit, onBack: () -> Unit)
                     "Jeder Eingang wird einem Rollladen und einer Richtung zugeordnet. Beim Übertragen " +
                         "(Wochenplan → „Wochenplan & Taster auf Shellys übertragen“) bekommt jedes Modul ein Skript: " +
                         "Ein Tastendruck schickt den Befehl per WLAN direkt an den 2PM – Auf/Ab fährt, ein weiterer " +
-                        "Druck während der Fahrt stoppt. Wird eine Taste länger als 1 Sekunde gedrückt, sperrt das zusätzlich die Automatik aller Rollläden.",
+                        "Druck während der Fahrt stoppt. Wird eine Taste länger als 1 Sekunde gedrückt, sperrt das zusätzlich die Automatik aller Rollläden. " +
+                        "Ein Eingang kann statt eines Rollladens auch einen Schalter für eine einstellbare Zeit einschalten (z. B. Badlüfter).",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -174,8 +176,8 @@ fun InputEditScreen(vm: AppViewModel, id: String, onBack: () -> Unit) {
                 }
             }
             Text(
-                "Die Eingänge werden beim Übertragen auf den Typ „Taster“ gestellt. Die 2PM dürfen kein Passwort " +
-                    "haben, sonst lehnen sie die Befehle der Taster ab. Änderungen wirken erst nach dem Übertragen.",
+                "Die Eingänge werden beim Übertragen auf den Typ „Taster“ gestellt. Die 2PM und die Schalter mit " +
+                    "Zeitbegrenzung dürfen kein Passwort haben, sonst lehnen sie die Befehle der Taster ab. Änderungen wirken erst nach dem Übertragen.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -185,31 +187,63 @@ fun InputEditScreen(vm: AppViewModel, id: String, onBack: () -> Unit) {
 @Composable
 private fun InputBindingRow(vm: AppViewModel, index: Int, b: InputBinding, onChange: (InputBinding) -> Unit) {
     var open by remember { mutableStateOf(false) }
+    val actor = b.actorId?.let { vm.actor(it) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Eingang ${index + 1} (SW${index + 1})", style = MaterialTheme.typography.titleSmall)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text(b.shutterId?.let { vm.shutter(it)?.name } ?: "Nicht belegt", Modifier.weight(1f))
+                    Text(
+                        actor?.let { "⏱ ${it.name}" } ?: b.shutterId?.let { vm.shutter(it)?.name } ?: "Nicht belegt",
+                        Modifier.weight(1f),
+                    )
                     Icon(Icons.Filled.ArrowDropDown, null)
                 }
                 DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                    DropdownMenuItem(text = { Text("Nicht belegt") }, onClick = { onChange(b.copy(shutterId = null)); open = false })
+                    DropdownMenuItem(text = { Text("Nicht belegt") }, onClick = { onChange(b.copy(shutterId = null, actorId = null)); open = false })
                     vm.shutters.forEach { s ->
-                        DropdownMenuItem(text = { Text(s.name) }, onClick = { onChange(b.copy(shutterId = s.id)); open = false })
+                        DropdownMenuItem(text = { Text(s.name) }, onClick = { onChange(b.copy(shutterId = s.id, actorId = null)); open = false })
+                    }
+                    if (vm.actors.isNotEmpty()) {
+                        HorizontalDivider()
+                        Text(
+                            "Schalter mit Zeitbegrenzung", style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                        vm.actors.forEach { a ->
+                            DropdownMenuItem(text = { Text("⏱ ${a.name}") }, onClick = { onChange(b.copy(actorId = a.id, shutterId = null)); open = false })
+                        }
                     }
                 }
             }
             Spacer(Modifier.width(12.dp))
-            SingleChoiceSegmentedButtonRow {
-                ButtonDir.entries.forEachIndexed { i, d ->
-                    SegmentedButton(
-                        selected = b.dir == d, onClick = { onChange(b.copy(dir = d)) },
-                        shape = SegmentedButtonDefaults.itemShape(i, ButtonDir.entries.size),
-                        enabled = b.shutterId != null,
-                    ) { Text(d.label) }
+            if (actor != null) {
+                // Einschaltdauer: −/+ in sinnvollen Schritten
+                val steps = listOf(10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600, 900, 1200, 1800, 2700, 3600)
+                OutlinedButton(onClick = {
+                    onChange(b.copy(seconds = steps.lastOrNull { it < b.seconds } ?: steps.first()))
+                }) { Text("−") }
+                Text(durationLabel(b.seconds), Modifier.width(96.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    style = MaterialTheme.typography.titleMedium)
+                OutlinedButton(onClick = {
+                    onChange(b.copy(seconds = steps.firstOrNull { it > b.seconds } ?: steps.last()))
+                }) { Text("+") }
+            } else {
+                SingleChoiceSegmentedButtonRow {
+                    ButtonDir.entries.forEachIndexed { i, d ->
+                        SegmentedButton(
+                            selected = b.dir == d, onClick = { onChange(b.copy(dir = d)) },
+                            shape = SegmentedButtonDefaults.itemShape(i, ButtonDir.entries.size),
+                            enabled = b.shutterId != null,
+                        ) { Text(d.label) }
+                    }
                 }
             }
         }
+        if (actor != null) Text(
+            "Tastendruck schaltet ${actor.name} ein, nach ${durationLabel(b.seconds)} geht er von selbst aus. " +
+                "Erneutes Drücken startet die Zeit neu.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

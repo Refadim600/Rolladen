@@ -27,9 +27,13 @@ object DeviceScripts {
         .replace("%KEY%", "cover:$coverId")
         .replace("%LOCK%", LOCK_KEY)
 
-    /** buttonUrls: 4 Einträge (leer = Eingang nicht belegt); lockUrls: Sperr-Aufruf je 2PM */
-    fun input(buttonUrls: List<String>, lockUrls: List<String>): String {
+    /**
+     * buttonUrls: 4 Einträge (leer = Eingang nicht belegt); lockUrls: Sperr-Aufruf je 2PM;
+     * lockOnHold: je Eingang, ob langes Drücken die Rollladen-Automatik sperrt (nur bei Rollläden)
+     */
+    fun input(buttonUrls: List<String>, lockUrls: List<String>, lockOnHold: List<Boolean>): String {
         val cfg = JSONObject().put("b", JSONArray(buttonUrls)).put("l", JSONArray(lockUrls))
+            .put("k", JSONArray(lockOnHold))
         return INPUT_TEMPLATE.replace("%CFG%", cfg.toString())
     }
 
@@ -165,6 +169,7 @@ Shelly.addEventHandler(function (ev) {
     if (u === "") return;
     prio.push(u);
     pump();
+    if (CFG.k[n] !== true) return;
     if (holdTimer[n] !== null) Timer.clear(holdTimer[n]);
     holdTimer[n] = Timer.set(HOLD_MS, false, function () {
       holdTimer[n] = null;
@@ -173,7 +178,7 @@ Shelly.addEventHandler(function (ev) {
     });
   } else if (info.event === "long_push") {
     // Rueckfall: der i4 meldet langes Druecken auch selbst
-    if (CFG.b[n] !== "") lockAll();
+    if (CFG.b[n] !== "" && CFG.k[n] === true) lockAll();
   } else if (info.event === "btn_up") {
     if (holdTimer[n] !== null) {
       Timer.clear(holdTimer[n]);

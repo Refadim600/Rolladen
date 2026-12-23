@@ -234,6 +234,20 @@ fun ActorEditScreen(vm: AppViewModel, id: String, onBack: () -> Unit) {
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 modifier = Modifier.fillMaxWidth())
+            Text("Kanal", style = MaterialTheme.typography.bodyMedium)
+            SingleChoiceSegmentedButtonRow {
+                listOf(0 to "1 (1PM Mini / 2PM Kanal 1)", 1 to "2 (2PM Kanal 2)").forEachIndexed { i, (ch, label) ->
+                    SegmentedButton(
+                        selected = a.switchId == ch, onClick = { vm.updateActor(a.copy(switchId = ch)) },
+                        shape = SegmentedButtonDefaults.itemShape(i, 2),
+                    ) { Text(label) }
+                }
+            }
+            Text(
+                "Ein 2PM Gen3 muss dafür in der Shelly-App bzw. Weboberfläche auf den Profil-Typ „Switch“ (Schalter) " +
+                    "gestellt sein. Für beide Kanäle je einen Schalter mit derselben IP-Adresse anlegen.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Button(onClick = {
                 testResult = "Verbinde …"
                 scope.launch {

@@ -245,9 +245,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val m = module(moduleId) ?: return
         val b = m.inputs.getOrNull(input)
         val s = b?.shutterId?.let { shutter(it) }
-        val target = if (b != null && s != null) "${s.name} ${b.dir.label}" else "nicht belegt"
+        val a = b?.actorId?.let { actor(it) }
+        val target = when {
+            b != null && a != null -> "${a.name} ein für ${durationLabel(b.seconds)}"
+            b != null && s != null -> "${s.name} ${b.dir.label}"
+            else -> "nicht belegt"
+        }
         presses = (listOf(InputPress(m.name, input + 1, target, LocalTime.now())) + presses).take(20)
-        if (s != null) {
+        if (a != null) viewModelScope.launch {
+            delay(1_000)
+            switchStatus[a.id] = runCatching { a.client().switchStatus(a.switchId) }
+        }
+        if (s != null && a == null) {
             // Gesperrt wird nur bei langem Druck (> 1 s, entscheidet das Skript auf dem i4) – daher Sperre nachlesen
             viewModelScope.launch {
                 delay(2_500)
@@ -332,7 +341,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun sync() {
         viewModelScope.launch {
             syncing = true
-            val res = ScheduleSync.run(shutters, rules, settings, inputModules)
+            val res = ScheduleSync.run(shutters, rules, settings, inputModules, actors)
             syncing = false
             if (res.all { it.error == null }) {
                 needsSync = false
