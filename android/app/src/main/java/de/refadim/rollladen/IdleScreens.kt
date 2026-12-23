@@ -462,6 +462,7 @@ private fun WeatherMap(settings: AppSettings, display: DisplaySettings, modifier
     // Wetterebenen alle 5 Minuten neu laden (neuer Kachel-Cache je Zeitfenster)
     LaunchedEffect(display.radarSource, display.radarLayer, display.showClouds, display.cloudLayer, zoom, lat, lon) {
         var current = listOf<TilesOverlay>()
+        var failures = 0
         while (true) {
             val stamp = System.currentTimeMillis() / 300_000
             val probeIndex = WeatherSources.tileIndexAt(lat, lon, zoom)
@@ -492,7 +493,7 @@ private fun WeatherMap(settings: AppSettings, display: DisplaySettings, modifier
                         parts += if (err == null) "Regen (RainViewer): Stand $t ✓" else "Regen (RainViewer): Fehler ($err)"
                         next += tilesOverlay(context, mapView, src, alpha = 0.85f)
                     } catch (e: Exception) {
-                        parts += "Regen (RainViewer): Fehler (${e.message ?: "nicht erreichbar"})"
+                        parts += "Regen (RainViewer): Fehler (${WeatherSources.errorText(e)})"
                     }
                 }
             }
@@ -504,8 +505,13 @@ private fun WeatherMap(settings: AppSettings, display: DisplaySettings, modifier
             next.forEachIndexed { i, o -> mapView.overlays.add(i, o) }
             current = next
             mapView.invalidate()
-            status = if (parts.isEmpty()) "Keine Wetterebene gewählt" else parts.joinToString("  ·  ")
-            delay(300_000)
+            // Bei Fehlern bald erneut versuchen (20 s, 40 s … höchstens 2 min), sonst alle 5 min auffrischen
+            val failed = parts.any { it.contains("Fehler") }
+            failures = if (failed) failures + 1 else 0
+            val wait = if (failed) (20_000L * failures).coerceAtMost(120_000L) else 300_000L
+            status = if (parts.isEmpty()) "Keine Wetterebene gewählt"
+            else parts.joinToString("  ·  ") + if (failed) "  –  neuer Versuch in ${wait / 1000} s" else ""
+            delay(wait)
         }
     }
 

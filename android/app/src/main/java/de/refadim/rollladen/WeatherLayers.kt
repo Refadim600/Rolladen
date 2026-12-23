@@ -93,8 +93,15 @@ object WeatherSources {
                 else -> "keine Bilddaten"
             }
         } catch (e: Exception) {
-            e.message ?: "nicht erreichbar"
+            errorText(e)
         }
+    }
+
+    fun errorText(e: Exception): String = when (e) {
+        is java.net.SocketTimeoutException -> "Zeitüberschreitung"
+        is java.net.UnknownHostException -> "kein Netz"
+        is java.net.ConnectException -> "nicht erreichbar"
+        else -> e.message ?: "nicht erreichbar"
     }
 
     /** Alle Ebenen eines WMS (Name, Titel) */
@@ -127,6 +134,8 @@ object WeatherSources {
             conn.connectTimeout = 8000
             conn.readTimeout = 20000
             conn.setRequestProperty("User-Agent", "de.refadim.rollladen")
+            // keine alte Verbindung wiederverwenden (nach Displaypause oft tot → Timeout)
+            conn.setRequestProperty("Connection", "close")
             val code = conn.responseCode
             if (code !in 200..299) throw java.io.IOException("HTTP $code")
             val type = conn.contentType ?: ""
