@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -54,7 +55,7 @@ import java.time.format.DateTimeFormatter
 import kotlin.math.round
 
 @Composable
-fun SettingsScreen(vm: AppViewModel, onOpenDisplay: () -> Unit, onOpenInputs: () -> Unit, onOpenCameras: () -> Unit) {
+fun SettingsScreen(vm: AppViewModel, onOpenDisplay: () -> Unit, onOpenInputs: () -> Unit, onOpenCameras: () -> Unit, onOpenSecurity: () -> Unit = {}) {
     val context = LocalContext.current
     val s = vm.settings
     var latText by remember { mutableStateOf(if (s.latitude != 0.0) s.latitude.toString() else "") }
@@ -107,6 +108,11 @@ fun SettingsScreen(vm: AppViewModel, onOpenDisplay: () -> Unit, onOpenInputs: ()
                 Icon(Icons.Filled.Videocam, null)
                 Spacer(Modifier.width(8.dp))
                 Text("Kameras (Live-Ansicht)", Modifier.weight(1f))
+            }
+            OutlinedButton(onClick = onOpenSecurity, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.Security, null)
+                Spacer(Modifier.width(8.dp))
+                Text("Sicherheits-Check (Shellys absichern)", Modifier.weight(1f))
             }
 
             HorizontalDivider()
