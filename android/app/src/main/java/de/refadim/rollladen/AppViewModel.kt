@@ -14,10 +14,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
 import java.io.File
 import java.time.LocalTime
-import org.json.JSONObject
 
 /** Ein in der App angezeigter Tastendruck */
 data class InputPress(val module: String, val input: Int, val target: String, val time: LocalTime)
@@ -25,7 +23,7 @@ data class InputPress(val module: String, val input: Int, val target: String, va
 class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val file = File(app.filesDir, "rollladen.json")
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val json = AppJson
 
     var shutters by mutableStateOf(listOf<Shutter>()); private set
     var rules by mutableStateOf(listOf<ScheduleRule>()); private set
@@ -114,14 +112,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         idle = display.screensaverEnabled
         listener.update(inputModules)
 
-        viewModelScope.launch { while (true) { refreshTemps(); delay(30_000) } }
-        viewModelScope.launch { while (true) { refreshLock(); delay(15_000) } }
+        // Bei dunklem Display nicht abfragen – spart Netzwerkverkehr, beim Einschalten ist der Wert schnell wieder da
+        viewModelScope.launch { while (true) { if (screenOn()) refreshTemps(); delay(30_000) } }
+        viewModelScope.launch { while (true) { if (screenOn()) refreshLock(); delay(15_000) } }
         viewModelScope.launch { while (true) { delay(5_000); checkIdle() } }
         viewModelScope.launch { while (true) { checkDisplaySchedule(); delay(15_000) } }
         viewModelScope.launch { while (true) { delay(30 * 60_000L); cleanupNotes() } }
         DisplayAlarm.schedule(app, display)
         MotionService.apply(app, display)
     }
+
+    private fun screenOn() = ScreenWaker.isScreenOn(getApplication())
 
     override fun onCleared() {
         listener.stop()
@@ -280,10 +281,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (res.any { it != null }) autoLocked = res.any { it == true }
     }
 
-    fun refreshLockNow() {
-        viewModelScope.launch { refreshLock() }
-    }
-
     /** Hebt die Taster-Sperre auf allen Rollläden auf (Button am Display) */
     fun unlockAll() {
         viewModelScope.launch {
@@ -352,7 +349,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ---- Schalter (1PM Mini) ----
+    // ---- Schalter ----
 
     fun actor(id: String) = actors.find { it.id == id }
 
@@ -435,23 +432,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { refreshTemps() }
     }
 
-    private suspend fun readSensor(s: BluSensor): SensorReading {
-        if (!s.configured) return SensorReading()
-        val gw = s.gatewayActorId?.let { actor(it) }?.takeIf { it.hasHost }
-            ?: return SensorReading(error = "Gateway nicht gefunden")
-        return try {
-            BluSensors.read(gw, s)
-        } catch (e: Exception) {
-            SensorReading(error = e.message ?: "nicht erreichbar")
-        }
-    }
-
+    /** Beide Fühler lesen; hängen sie am selben Gateway, genügt eine Abfrage */
     private suspend fun refreshTemps() {
-        indoor = readSensor(sensors.indoor)
-        outdoor = readSensor(sensors.outdoor)
+        val list = listOf(sensors.indoor, sensors.outdoor)
+        val comps = mutableMapOf<String, Result<Map<String, Pair<org.json.JSONObject, org.json.JSONObject>>>>()
+        val readings = list.map { s ->
+            if (!s.configured) return@map SensorReading()
+            val gw = s.gatewayActorId?.let { actor(it) }?.takeIf { it.hasHost }
+                ?: return@map SensorReading(error = "Gateway nicht gefunden")
+            val res = comps.getOrPut(gw.host.trim().lowercase()) { runCatching { gw.client().bthomeComponents() } }
+            res.fold({ BluSensors.read(it, s) }, { SensorReading(error = it.message ?: "nicht erreichbar") })
+        }
+        indoor = readings[0]
+        outdoor = readings[1]
     }
 
-    /** BLU-Fühler am gewählten Gateway (1PM Mini) */
+    /** BLU-Fühler am gewählten Gateway */
     suspend fun discoverBlu(gatewayActorId: String): BluSensors.Found {
         val gw = actor(gatewayActorId) ?: throw ShellyException("Gateway nicht gefunden")
         if (!gw.hasHost) throw ShellyException("Für ${gw.name} ist keine IP-Adresse eingetragen")

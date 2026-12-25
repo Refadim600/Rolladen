@@ -50,9 +50,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /** Ein Shelly für den Sicherheits-Check (mehrere Einträge mit gleicher IP werden zusammengefasst) */
-data class SecTarget(val name: String, val host: String, val password: String, val bleGateway: Boolean) {
-    fun client() = ShellyClient(host, password)
-}
+data class SecTarget(
+    val name: String,
+    override val host: String,
+    override val password: String,
+    val bleGateway: Boolean,
+) : ShellyDevice
 
 data class SecState(
     val target: SecTarget,

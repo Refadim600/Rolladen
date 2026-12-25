@@ -15,6 +15,14 @@ import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
+/** Gemeinsamer WebSocket-Client für Taster und Bewegungsmelder (ein Thread-Pool statt mehrerer) */
+object Net {
+    val ws: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .pingInterval(30, TimeUnit.SECONDS)
+        .build()
+}
+
 /**
  * Hört per WebSocket (ws://<i4>/rpc) auf die Tastendrücke der Plus i4 DC.
  * Die Rollläden fahren unabhängig davon – das hier dient nur der Anzeige in der App.
@@ -24,10 +32,6 @@ class InputEventListener(
     private val scope: CoroutineScope,
     private val onPress: (moduleId: String, input: Int) -> Unit,
 ) {
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .pingInterval(30, TimeUnit.SECONDS)
-        .build()
     private val jobs = mutableListOf<Job>()
     private val src = "rl-display-" + (1000..9999).random()
 
@@ -53,7 +57,7 @@ class InputEventListener(
             } catch (e: IllegalArgumentException) {
                 return
             }
-            val ws = http.newWebSocket(
+            val ws = Net.ws.newWebSocket(
                 request,
                 object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {

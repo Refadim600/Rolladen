@@ -1,8 +1,22 @@
 package de.refadim.rollladen
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import java.time.ZoneId
 import java.util.UUID
+
+/** Gemeinsames JSON-Format für alle gespeicherten Daten */
+val AppJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+/** Ein Shelly mit IP-Adresse und optionalem Passwort (Benutzer ist immer „admin“) */
+interface ShellyDevice {
+    val host: String
+    val password: String
+}
+
+val ShellyDevice.hasHost: Boolean get() = host.isNotBlank()
+
+fun ShellyDevice.client() = ShellyClient(host.trim(), password)
 
 /** Ein Rollladen = ein Shelly 2PM Gen3 (oder Gen4) im Cover-Modus. */
 @Serializable
@@ -10,22 +24,15 @@ data class Shutter(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     /** IP-Adresse oder Hostname, z. B. 192.168.178.41 */
-    val host: String = "",
-    /** Optionales Geräte-Passwort (Benutzer ist immer "admin") */
-    val password: String = "",
+    override val host: String = "",
+    override val password: String = "",
     /** Cover-Instanz; beim 2PM im Cover-Modus immer 0 */
     val coverId: Int = 0,
-) {
-    val hasHost: Boolean get() = host.isNotBlank()
-}
-
-fun Shutter.client() = ShellyClient(host.trim(), password)
+) : ShellyDevice
 
 @Serializable
 enum class TriggerKind(val label: String) {
-    TIME("Uhrzeit"), SUNRISE("Sonnenaufgang"), SUNSET("Sonnenuntergang");
-
-    val isSun: Boolean get() = this != TIME
+    TIME("Uhrzeit"), SUNRISE("Sonnenaufgang"), SUNSET("Sonnenuntergang")
 }
 
 @Serializable
@@ -126,12 +133,10 @@ data class InputBinding(
 data class InputModule(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
-    val host: String = "",
-    val password: String = "",
+    override val host: String = "",
+    override val password: String = "",
     val inputs: List<InputBinding> = List(4) { InputBinding() },
-) {
-    val hasHost: Boolean get() = host.isNotBlank()
-}
+) : ShellyDevice
 
 /** 30 → „30 s“, 120 → „2 min“, 150 → „2 min 30 s“ */
 fun durationLabel(seconds: Int): String {
@@ -144,23 +149,17 @@ fun durationLabel(seconds: Int): String {
     }
 }
 
-fun InputModule.client() = ShellyClient(host.trim(), password)
-
-// ---------- Schalt-Aktoren (Shelly 1PM Mini Gen3) ----------
+// ---------- Schalter (Shelly 1PM Mini Gen3 oder 2PM Gen3 im Schaltermodus) ----------
 
 @Serializable
 data class SwitchActor(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
-    val host: String = "",
-    val password: String = "",
-    /** Switch-Instanz; beim 1PM Mini immer 0 */
+    override val host: String = "",
+    override val password: String = "",
+    /** Switch-Instanz: 0 = 1PM Mini bzw. Kanal 1 des 2PM, 1 = Kanal 2 des 2PM */
     val switchId: Int = 0,
-) {
-    val hasHost: Boolean get() = host.isNotBlank()
-}
-
-fun SwitchActor.client() = ShellyClient(host.trim(), password)
+) : ShellyDevice
 
 /** Schaltregel: einschalten zum Start, optional ausschalten zum Ende, an gewählten Wochentagen. */
 @Serializable
@@ -189,7 +188,7 @@ data class AppSettings(
     val zone: ZoneId get() = runCatching { ZoneId.of(timeZone) }.getOrDefault(ZoneId.systemDefault())
 }
 
-/** Ein Shelly BLU H&T: Gateway (einer der 1PM Mini) und die bthomesensor-IDs am Gateway */
+/** Ein Shelly BLU H&T: Gateway (einer der Schalter) und Bluetooth-Adresse; IDs nur als Rückfall */
 @Serializable
 data class BluSensor(
     val gatewayActorId: String? = null,
@@ -276,7 +275,7 @@ data class Note(
 @Serializable
 data class NoteStore(val notes: List<Note> = emptyList())
 
-// ---------- Kameras (Reolink CX810, RTSP) ----------
+// ---------- Kameras (Reolink CX820, RTSP) ----------
 
 /** Reolink-RTSP-Streams: sub = niedrig, ext = mittel, main = 4K */
 @Serializable
@@ -324,6 +323,6 @@ data class Snapshot(
     val display: DisplaySettings = DisplaySettings(),
     val needsSwitchSync: Boolean = false,
     val cameras: List<CameraConfig> = emptyList(),
-    /** 1 = alte Version (nur Rollläden), 2 = mit Taster, Schaltern, Display */
+    /** Datenstand: 1 = nur Rollläden, 2 = mit Tastern/Schaltern/Display, 3 = mit Kameras */
     val version: Int = 1,
 )

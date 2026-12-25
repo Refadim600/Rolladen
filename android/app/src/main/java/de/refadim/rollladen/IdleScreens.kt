@@ -52,7 +52,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -131,11 +130,13 @@ fun LockBanner(vm: AppViewModel, modifier: Modifier = Modifier) {
     }
 }
 
+/** Aktuelle Uhrzeit, aufgefrischt zu jedem Minutenwechsel (angezeigt wird nur HH:mm) */
 @Composable
 private fun rememberNow(): State<LocalDateTime> = produceState(LocalDateTime.now()) {
     while (true) {
         value = LocalDateTime.now()
-        delay(1_000)
+        val ms = 60_000L - (value.second * 1000L + value.nano / 1_000_000L)
+        delay(ms.coerceIn(200L, 60_000L))
     }
 }
 

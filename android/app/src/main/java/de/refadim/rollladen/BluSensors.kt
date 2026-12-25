@@ -3,9 +3,9 @@ package de.refadim.rollladen
 import org.json.JSONObject
 
 /**
- * Shelly BLU H&T (auch „ZB“ im Bluetooth-Modus), angelernt an einem Shelly 1PM Mini Gen3 als BLU-Gateway.
+ * Shelly BLU H&T (auch „ZB“ im Bluetooth-Modus), angelernt an einem Shelly als BLU-Gateway.
  * Der Gateway-Shelly legt je Fühler ein bthomedevice und je Messgröße ein bthomesensor an
- * (Temperatur, Luftfeuchte, Batterie). Die App liest die Werte per Shelly.GetStatus.
+ * (Temperatur, Luftfeuchte, Batterie). Die App liest sie per Shelly.GetComponents.
  */
 object BluSensors {
     // BTHome-Objekt-IDs
@@ -79,8 +79,10 @@ object BluSensors {
      * gesucht, nicht über die IDs: Diese verschieben sich, wenn am Gateway Geräte hinzukommen oder
      * in anderer Reihenfolge angelernt werden.
      */
-    suspend fun read(gateway: SwitchActor, s: BluSensor): SensorReading {
-        val comps = gateway.client().bthomeComponents()
+    suspend fun read(gateway: SwitchActor, s: BluSensor): SensorReading = read(gateway.client().bthomeComponents(), s)
+
+    /** Wie oben, mit bereits abgefragten Komponenten (mehrere Fühler am selben Gateway: nur eine Abfrage) */
+    fun read(comps: Map<String, Pair<JSONObject, JSONObject>>, s: BluSensor): SensorReading {
         var t: JSONObject? = null
         var h: JSONObject? = null
         var b: JSONObject? = null
@@ -157,10 +159,6 @@ object BluSensors {
     private fun num(o: JSONObject?): Double? =
         if (o != null && o.has("value") && !o.isNull("value")) o.optDouble("value").takeIf { !it.isNaN() } else null
 
-    private fun value(st: JSONObject, id: Int?): Double? {
-        val o = id?.let { st.optJSONObject("bthomesensor:$it") } ?: return null
-        return if (o.has("value") && !o.isNull("value")) o.optDouble("value").takeIf { !it.isNaN() } else null
-    }
 }
 
 /** Messwerte eines Fühlers; error = Gateway nicht erreichbar o. Ä. */

@@ -60,7 +60,7 @@ class ShellyClient(private val host: String, private val password: String) {
         call("Sys.SetConfig", JSONObject().put("config", JSONObject().put("location", location)))
     }
 
-    // ---- Schalter (1PM Mini) ----
+    // ---- Schalter ----
 
     suspend fun switchSet(on: Boolean, id: Int = 0) {
         call("Switch.Set", JSONObject().put("id", id).put("on", on))
@@ -70,13 +70,6 @@ class ShellyClient(private val host: String, private val password: String) {
         val r = call("Switch.GetStatus", JSONObject().put("id", id)) as? JSONObject ?: JSONObject()
         val power = if (r.has("apower") && !r.isNull("apower")) r.getDouble("apower") else null
         return SwitchStatus(r.optBoolean("output", false), power)
-    }
-
-    // ---- Temperatur (Plus Add-on) ----
-
-    suspend fun temperature(id: Int): Double? {
-        val r = call("Temperature.GetStatus", JSONObject().put("id", id)) as? JSONObject ?: return null
-        return if (r.has("tC") && !r.isNull("tC")) r.getDouble("tC") else null
     }
 
     suspend fun fullStatus(): JSONObject = call("Shelly.GetStatus") as? JSONObject ?: JSONObject()
@@ -176,12 +169,19 @@ class ShellyClient(private val host: String, private val password: String) {
             .put("method", method).put("params", params)
             .toString()
 
-        var resp = post(body, null)
+        // Mit Passwort: zuletzt bekannte Anmeldeaufforderung gleich mitschicken (spart die zweite Anfrage);
+        // lehnt der Shelly sie ab, mit der neuen Aufforderung wiederholen
+        val cached = if (password.isNotEmpty()) challenges[host] else null
+        var resp = post(body, cached?.let { DigestAuth.header(it, "admin", password, "POST", "/rpc") })
         if (resp.code == 401) {
             if (password.isEmpty()) throw ShellyException("Gerät ist passwortgeschützt – bitte Passwort eintragen")
             val challenge = resp.wwwAuthenticate ?: throw ShellyException("Authentifizierung fehlgeschlagen")
+            challenges[host] = challenge
             resp = post(body, DigestAuth.header(challenge, "admin", password, "POST", "/rpc"))
-            if (resp.code == 401) throw ShellyException("Passwort falsch")
+            if (resp.code == 401) {
+                challenges.remove(host)
+                throw ShellyException("Passwort falsch")
+            }
         }
 
         val json = try { JSONObject(resp.body) } catch (e: JSONException) { null }
@@ -194,6 +194,11 @@ class ShellyClient(private val host: String, private val password: String) {
     }
 
     private class Response(val code: Int, val body: String, val wwwAuthenticate: String?)
+
+    private companion object {
+        /** Letzte Digest-Aufforderung je Gerät */
+        val challenges = java.util.concurrent.ConcurrentHashMap<String, String>()
+    }
 
     private fun post(body: String, authorization: String?): Response {
         val conn = try {
