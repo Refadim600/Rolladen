@@ -136,6 +136,17 @@ object SecurityCheck {
         else JSONObject().put("enable", false).put("rpc", JSONObject().put("enable", false)),
     )
 
+    suspend fun apSet(s: SecState, on: Boolean) =
+        set(s.target.client(), "WiFi.SetConfig", JSONObject().put("ap", JSONObject().put("enable", on)))
+
+    /** Einschalten: Bluetooth und Fernsteuerung an; Ausschalten wie bleSecure */
+    suspend fun bleSet(s: SecState, on: Boolean) = if (on) set(
+        s.target.client(), "BLE.SetConfig", JSONObject().put("enable", true).put("rpc", JSONObject().put("enable", true)),
+    ) else bleSecure(s)
+
+    suspend fun cloudSet(s: SecState, on: Boolean) =
+        set(s.target.client(), "Cloud.SetConfig", JSONObject().put("enable", on))
+
     suspend fun cloudOff(s: SecState) = set(s.target.client(), "Cloud.SetConfig", JSONObject().put("enable", false))
 
     suspend fun update(s: SecState) { s.target.client().call("Shelly.Update", JSONObject().put("stage", "stable")) }
@@ -150,6 +161,8 @@ fun SecurityScreen(vm: AppViewModel, onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var confirmUpdate by remember { mutableStateOf(false) }
+    var toggle by remember { mutableStateOf<Pair<SecState, String>?>(null) }   // Gerät + "ap" | "ble" | "cloud"
+    var restoreAll by remember { mutableStateOf(false) }
 
     fun runCheck() {
         scope.launch {
@@ -204,7 +217,8 @@ fun SecurityScreen(vm: AppViewModel, onBack: () -> Unit) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 8.dp)) {
                     Text(
-                        "Prüft alle in der App eingetragenen Shellys. Empfohlen: eigener Access Point aus, " +
+                        "Prüft alle in der App eingetragenen Shellys. Einzelne Einstellungen lassen sich durch Antippen " +
+                            "auf der Karte des Geräts umschalten. Empfohlen: eigener Access Point aus, " +
                             "Bluetooth-Fernsteuerung aus (die Gateways für Temperaturfühler und Bewegungsmelder empfangen " +
                             "weiter), Shelly Cloud aus, sofern Sie sie nicht nutzen. Eingerichtet bleiben die Shellys über " +
                             "ihre IP-Adresse im Browser.",
@@ -220,6 +234,9 @@ fun SecurityScreen(vm: AppViewModel, onBack: () -> Unit) {
                         }
                         Button(onClick = { apply("Cloud aus", cloudOn) { SecurityCheck.cloudOff(it) } }, enabled = !busy && cloudOn.isNotEmpty()) {
                             Text("Cloud ausschalten (${cloudOn.size})")
+                        }
+                        OutlinedButton(onClick = { restoreAll = true }, enabled = !busy && ok.isNotEmpty()) {
+                            Text("Wieder einschalten …")
                         }
                         OutlinedButton(onClick = { confirmUpdate = true }, enabled = !busy && updates.isNotEmpty()) {
                             Text("Firmware aktualisieren (${updates.size})")
@@ -248,7 +265,7 @@ fun SecurityScreen(vm: AppViewModel, onBack: () -> Unit) {
                     )
                 }
             }
-            items(states, key = { it.target.host }) { s -> SecCard(s) }
+            items(states, key = { it.target.host }) { s -> SecCard(s) { what -> if (!busy) toggle = s to what } }
             item {
                 Text(
                     "Ohne Passwort bleiben müssen die 2PM der Rollläden und Schalter, die von Tastern geschaltet werden – " +
@@ -260,6 +277,50 @@ fun SecurityScreen(vm: AppViewModel, onBack: () -> Unit) {
             }
         }
     }
+
+    toggle?.let { (st, what) ->
+        val label = when (what) { "ap" -> "Access Point"; "ble" -> "Bluetooth-Fernsteuerung"; else -> "Shelly Cloud" }
+        val isOn = when (what) { "ap" -> st.ap == true; "ble" -> st.bleOpen; else -> st.cloud == true }
+        AlertDialog(
+            onDismissRequest = { toggle = null },
+            title = { Text("$label ${if (isOn) "ausschalten" else "einschalten"}?") },
+            text = { Text("Gerät: ${st.target.name} (${st.target.host})") },
+            confirmButton = {
+                TextButton(onClick = {
+                    toggle = null
+                    val on = !isOn
+                    apply("$label ${if (on) "an" else "aus"}", listOf(st)) {
+                        when (what) {
+                            "ap" -> SecurityCheck.apSet(it, on)
+                            "ble" -> SecurityCheck.bleSet(it, on)
+                            else -> SecurityCheck.cloudSet(it, on)
+                        }
+                    }
+                }) { Text(if (isOn) "Ausschalten" else "Einschalten") }
+            },
+            dismissButton = { TextButton(onClick = { toggle = null }) { Text("Abbrechen") } },
+        )
+    }
+
+    if (restoreAll) AlertDialog(
+        onDismissRequest = { restoreAll = false },
+        title = { Text("Bei allen Shellys wieder einschalten") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Was soll bei allen erreichbaren Geräten wieder eingeschaltet werden?")
+                val apOff = ok.filter { it.ap == false }
+                val bleOff = ok.filter { !it.bleOpen }
+                val cloudOff = ok.filter { it.cloud == false }
+                OutlinedButton(onClick = { restoreAll = false; apply("Access Point an", apOff) { SecurityCheck.apSet(it, true) } },
+                    enabled = apOff.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("Access Point (${apOff.size})") }
+                OutlinedButton(onClick = { restoreAll = false; apply("Bluetooth an", bleOff) { SecurityCheck.bleSet(it, true) } },
+                    enabled = bleOff.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("Bluetooth mit Fernsteuerung (${bleOff.size})") }
+                OutlinedButton(onClick = { restoreAll = false; apply("Cloud an", cloudOff) { SecurityCheck.cloudSet(it, true) } },
+                    enabled = cloudOff.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("Shelly Cloud (${cloudOff.size})") }
+            }
+        },
+        confirmButton = { TextButton(onClick = { restoreAll = false }) { Text("Schließen") } },
+    )
 
     if (confirmUpdate) AlertDialog(
         onDismissRequest = { confirmUpdate = false },
@@ -287,7 +348,7 @@ fun SecurityScreen(vm: AppViewModel, onBack: () -> Unit) {
 }
 
 @Composable
-private fun SecCard(s: SecState) {
+private fun SecCard(s: SecState, onToggle: (String) -> Unit) {
     ElevatedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(s.target.name, style = MaterialTheme.typography.titleMedium)
@@ -299,7 +360,7 @@ private fun SecCard(s: SecState) {
                 s.error != null -> Text("✗ nicht erreichbar (${s.error})", color = Color(0xFFC62828))
                 s.model.isEmpty() -> Text("wird geprüft …", style = MaterialTheme.typography.bodySmall)
                 else -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Flag("Access Point", s.ap?.let { if (it) "an" else "aus" } ?: "?", bad = s.ap == true)
+                    Flag("Access Point", s.ap?.let { if (it) "an" else "aus" } ?: "?", bad = s.ap == true) { onToggle("ap") }
                     Flag(
                         "Bluetooth",
                         when {
@@ -310,8 +371,8 @@ private fun SecCard(s: SecState) {
                             else -> "?"
                         },
                         bad = s.bleOpen,
-                    )
-                    Flag("Cloud", s.cloud?.let { if (it) "an" else "aus" } ?: "?", bad = s.cloud == true)
+                    ) { onToggle("ble") }
+                    Flag("Cloud", s.cloud?.let { if (it) "an" else "aus" } ?: "?", bad = s.cloud == true) { onToggle("cloud") }
                     Flag("Passwort", if (s.auth) "ja" else "nein", bad = false, info = !s.auth)
                     if (s.update != null) Flag("Update", s.update, bad = true)
                     if (s.restartNeeded) Flag("Neustart", "nötig", bad = true)
@@ -322,14 +383,14 @@ private fun SecCard(s: SecState) {
 }
 
 @Composable
-private fun Flag(label: String, value: String, bad: Boolean, info: Boolean = false) {
+private fun Flag(label: String, value: String, bad: Boolean, info: Boolean = false, onClick: () -> Unit = {}) {
     val color = when {
         bad -> Color(0xFFC62828)
         info -> Color(0xFFEF6C00)
         else -> Color(0xFF2E7D32)
     }
     AssistChip(
-        onClick = {},
+        onClick = onClick,
         label = { Text("$label: $value") },
         colors = AssistChipDefaults.assistChipColors(labelColor = color),
     )
