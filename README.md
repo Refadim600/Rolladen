@@ -13,6 +13,7 @@ Native Android-App (Kotlin, Jetpack Compose) für ein Wanddisplay im Eingangsber
 - **Taster (Plus i4 DC):** je Eingang ein Rollladen mit Richtung **oder** ein Schalter mit Zeitbegrenzung (z. B. Badlüfter 30 s).
 - **Taster-Vorrang:** Ein Rollladen-Taster, der **länger als 1 Sekunde** gedrückt wird, sperrt die Automatik aller Rollläden, bis am Display freigegeben wird. Kurze Drücke fahren nur.
 - **Schalter:** 1PM Mini Gen3 oder 2PM Gen3 im Schaltermodus (Kanal 1/2), mit Schaltregeln (Start/Ende, Uhrzeit oder Sonnenstand, Wochentage).
+- **Lüftung:** 4 Paare Wohnraumlüfter mit eigenen Boards (ESP32-C6, Firmware „Lüftersteuerung“ ab 0.2.0): Ein/Aus, Stufe 1–5, Programme Winter (WRG), Sommer, Stoßlüften und Automatik, gemeinsam oder je Paar, mit Ausnahme je Paar. Zeitplan nach Uhrzeit oder Sonnenstand, der auf den Boards läuft. Vorbereitete Unterdruck-Abschaltung über den Kontakt eines Druckwächters an einem Shelly-Eingang (Zusatzfunktion, ersetzt nicht die Abschaltung der 230 V).
 - **Display:** Zeitplan für Nachtabschaltung, Wecken per Shelly BLU Motion (Vordergrunddienst), Dunkelmodus, Start als Home-App.
 - **Sicherheits-Check:** zeigt bei allen Shellys Access Point, Bluetooth-Fernsteuerung, Cloud, Passwort und Updates und schaltet sie einzeln oder gesammelt um.
 

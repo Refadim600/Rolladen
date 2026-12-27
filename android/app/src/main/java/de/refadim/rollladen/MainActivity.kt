@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lightbulb
@@ -45,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
@@ -141,6 +143,9 @@ private sealed interface Detail {
     data object Display : Detail
     data object Cameras : Detail
     data object Security : Detail
+    data class EditVentPair(val id: String) : Detail
+    data class EditVentRule(val id: String) : Detail
+    data object VentGuard : Detail
 }
 
 private data class Tab(val label: String, val icon: ImageVector)
@@ -149,6 +154,7 @@ private val tabs = listOf(
     Tab("Rollläden", Icons.Filled.Home),
     Tab("Wochenplan", Icons.Filled.DateRange),
     Tab("Schalter", Icons.Filled.Lightbulb),
+    Tab("Lüftung", Icons.Filled.Air),
     Tab("Einstellungen", Icons.Filled.Settings),
 )
 
@@ -171,15 +177,21 @@ fun App(vm: AppViewModel) {
         Detail.Display -> DisplaySettingsScreen(vm) { detail = null }
         Detail.Cameras -> CamerasScreen(vm) { detail = null }
         Detail.Security -> SecurityScreen(vm) { detail = null }
+        is Detail.EditVentPair -> VentPairEditScreen(vm, d.id) { detail = null }
+        is Detail.EditVentRule -> VentRuleEditScreen(vm, d.id) { detail = null }
+        Detail.VentGuard -> VentGuardScreen(vm) { detail = null }
         null -> Scaffold(
             bottomBar = {
+                // Auf schmalen Geräten passen die Beschriftungen nicht alle nebeneinander
+                val wide = LocalConfiguration.current.screenWidthDp >= 600
                 NavigationBar {
                     tabs.forEachIndexed { i, t ->
                         NavigationBarItem(
                             selected = tab == i,
                             onClick = { tab = i },
                             icon = { Icon(t.icon, contentDescription = null) },
-                            label = { Text(t.label) },
+                            label = { Text(t.label, maxLines = 1) },
+                            alwaysShowLabel = wide,
                         )
                     }
                     if (vm.display.screensaverEnabled) {
@@ -187,7 +199,8 @@ fun App(vm: AppViewModel) {
                             selected = false,
                             onClick = { vm.sleep() },
                             icon = { Icon(Icons.Filled.Wallpaper, contentDescription = null) },
-                            label = { Text("Ruhebild") },
+                            label = { Text("Ruhebild", maxLines = 1) },
+                            alwaysShowLabel = wide,
                         )
                     }
                 }
@@ -199,6 +212,8 @@ fun App(vm: AppViewModel) {
                     1 -> SchedulesScreen(vm) { detail = Detail.EditRule(it) }
                     2 -> SwitchesScreen(vm, onEditActor = { detail = Detail.EditActor(it) },
                         onEditRule = { detail = Detail.EditSwitchRule(it) })
+                    3 -> VentilationScreen(vm, onEditPair = { detail = Detail.EditVentPair(it) },
+                        onEditRule = { detail = Detail.EditVentRule(it) }, onOpenGuard = { detail = Detail.VentGuard })
                     else -> SettingsScreen(vm, onOpenDisplay = { detail = Detail.Display },
                         onOpenInputs = { detail = Detail.Inputs }, onOpenCameras = { detail = Detail.Cameras },
                         onOpenSecurity = { detail = Detail.Security })

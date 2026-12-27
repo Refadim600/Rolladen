@@ -323,6 +323,7 @@ data class Snapshot(
     val display: DisplaySettings = DisplaySettings(),
     val needsSwitchSync: Boolean = false,
     val cameras: List<CameraConfig> = emptyList(),
+    val ventilation: VentSettings = VentSettings(),
     /** Datenstand: 1 = nur Rollläden, 2 = mit Tastern/Schaltern/Display, 3 = mit Kameras */
     val version: Int = 1,
 )

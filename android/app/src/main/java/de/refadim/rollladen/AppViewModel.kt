@@ -39,6 +39,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var needsSwitchSync by mutableStateOf(false); private set
     var cameras by mutableStateOf(listOf<CameraConfig>()); private set
 
+    /** Lüftung: 4 Paare mit je zwei eigenen Lüfter-Boards */
+    lateinit var vent: Ventilation; private set
+
     /** Notizen, neueste zuerst; Handschrift-Bilder im Ordner notes/ */
     var notes by mutableStateOf(listOf<Note>()); private set
     private val notesDir = File(app.filesDir, "notes").apply { mkdirs() }
@@ -76,6 +79,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         var version = 0
+        var ventSettings = VentSettings()
         try {
             val snap = json.decodeFromString(Snapshot.serializer(), file.readText())
             shutters = snap.shutters
@@ -89,11 +93,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             display = snap.display
             needsSwitchSync = snap.needsSwitchSync
             cameras = snap.cameras
+            ventSettings = snap.ventilation
             version = snap.version
         } catch (e: Exception) {
             // Erststart: 12 leere Rollläden anlegen
             shutters = (1..12).map { Shutter(name = "Rollladen $it") }
         }
+        vent = Ventilation(viewModelScope, ventSettings) { save() }
         if (version < 2) {
             // Neu in Version 2: 6 Taster-Module (je 2 Rollläden) und 8 Schalter vorbelegen
             if (inputModules.isEmpty()) inputModules = defaultModules(shutters)
@@ -144,7 +150,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runCatching {
             val snap = Snapshot(
                 shutters, rules, settings, needsSync,
-                inputModules, actors, switchRules, sensors, display, needsSwitchSync, cameras, version = 3,
+                inputModules, actors, switchRules, sensors, display, needsSwitchSync, cameras, vent.settings, version = 3,
             )
             file.writeText(json.encodeToString(Snapshot.serializer(), snap))
         }
