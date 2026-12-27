@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -65,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -100,6 +102,7 @@ fun VentilationScreen(vm: AppViewModel, onEditPair: (String) -> Unit, onEditRule
                 title = { Text("Lüftung") },
                 actions = {
                     if (vent.busy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    SyncButton(vm)
                     IconButton(onClick = onOpenGuard) { Icon(Icons.Filled.Security, "Unterdruck-Abschaltung") }
                 },
             )
@@ -107,7 +110,7 @@ fun VentilationScreen(vm: AppViewModel, onEditPair: (String) -> Unit, onEditRule
     ) { pad ->
         val full: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(360.dp),
+            columns = GridCells.Adaptive(290.dp),
             modifier = Modifier.padding(pad).fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -138,26 +141,30 @@ fun VentilationScreen(vm: AppViewModel, onEditPair: (String) -> Unit, onEditRule
                     }
                 }
             }
+            if (s.needsSync) item(span = full) { Hint("Änderungen sind noch nicht übertragen (Knopf oben)", warnColor) }
             if (s.rules.isEmpty()) item(span = full) { Hint("Noch keine Regeln, z. B. „Nachtruhe: 22:00 Uhr Stufe 1“ und „Tag: 07:00 Uhr Stufe 3“.") }
             items(s.rules, key = { it.id }) { r -> VentRuleCard(vm, r) { onEditRule(r.id) } }
             item(span = full) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { vent.sync(vm.settings, vm.sensors, vm.actors) }, enabled = !vent.syncing,
-                        modifier = Modifier.fillMaxWidth().height(56.dp),
-                    ) {
-                        if (vent.syncing) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                        else Icon(Icons.Filled.CloudUpload, null)
-                        Spacer(Modifier.width(10.dp))
-                        Text("Auf Lüfter übertragen", fontWeight = FontWeight.Bold)
-                    }
-                    if (s.needsSync) Hint("Änderungen sind noch nicht übertragen", warnColor)
-                    Hint("Überträgt Zeitplan, Temperaturfühler und Unterdruck-Abschaltung. Danach laufen sie auf den Lüftern, auch wenn das Display aus ist.")
-                }
+                Hint("„Übertragen“ schickt Zeitplan, Temperaturfühler und Unterdruck-Abschaltung an die Lüfter. Danach laufen sie dort, auch wenn das Display aus ist.")
             }
         }
     }
     vent.syncResults?.let { r -> SyncResultsDialog(r) { vent.syncResults = null } }
+}
+
+/** Fest in der Kopfzeile, damit der Knopf ohne Scrollen erreichbar ist; ausgefüllt, solange Änderungen ausstehen */
+@Composable
+private fun SyncButton(vm: AppViewModel) {
+    val vent = vm.vent
+    val start = { vent.sync(vm.settings, vm.sensors, vm.actors) }
+    val content: @Composable RowScope.() -> Unit = {
+        if (vent.syncing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        else Icon(Icons.Filled.CloudUpload, null, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(if (LocalConfiguration.current.screenWidthDp >= 600) "Auf Lüfter übertragen" else "Übertragen", maxLines = 1)
+    }
+    if (vent.settings.needsSync) Button(onClick = start, enabled = !vent.syncing, content = content)
+    else OutlinedButton(onClick = start, enabled = !vent.syncing, content = content)
 }
 
 @Composable
@@ -207,19 +214,41 @@ private fun ProgramRow(program: VentProgram?, enabled: Boolean, onSelect: (VentP
 private fun AllCard(vent: Ventilation, states: List<FanStatus>) {
     val pairs = vent.settings.pairs
     fun <T> same(f: (FanStatus) -> T): T? = states.map(f).distinct().singleOrNull()
-    ElevatedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val title: @Composable () -> Unit = {
+        Column {
             Text("Alle Paare", style = MaterialTheme.typography.titleLarge)
             states.firstOrNull { it.sensorsValid }?.let {
                 Text("Innen %.1f °C, %d %% · Außen %.1f °C, %d %%".format(Locale.GERMAN, it.indoor, it.humIndoor, it.outdoor, it.humOutdoor),
                     style = MaterialTheme.typography.bodyMedium)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = { vent.set(pairs, "ein" to "1") }, modifier = Modifier.weight(1f).height(52.dp)) { Text("Alle ein") }
-                OutlinedButton(onClick = { vent.set(pairs, "ein" to "0") }, modifier = Modifier.weight(1f).height(52.dp)) { Text("Alle aus") }
+        }
+    }
+    val programs: @Composable () -> Unit = { ProgramRow(same { it.program }, true) { vent.set(pairs, "programm" to it.key) } }
+    val levels: @Composable () -> Unit = { LevelRow(same { it.level }, true) { vent.set(pairs, "stufe" to "$it") } }
+    val power: @Composable () -> Unit = {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = { vent.set(pairs, "ein" to "1") }, modifier = Modifier.weight(1f).height(48.dp)) { Text("Alle ein", maxLines = 1) }
+            OutlinedButton(onClick = { vent.set(pairs, "ein" to "0") }, modifier = Modifier.weight(1f).height(48.dp)) { Text("Alle aus", maxLines = 1) }
+        }
+    }
+    ElevatedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (LocalConfiguration.current.screenWidthDp >= 900) {
+                // Querformat am Tablet: zwei Zeilen statt vier
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { title() }
+                    programs()
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(2f)) { power() }
+                    Box(Modifier.weight(3f)) { levels() }
+                }
+            } else {
+                title()
+                power()
+                levels()
+                programs()
             }
-            LevelRow(same { it.level }, true) { vent.set(pairs, "stufe" to "$it") }
-            ProgramRow(same { it.program }, true) { vent.set(pairs, "programm" to it.key) }
         }
     }
 }
